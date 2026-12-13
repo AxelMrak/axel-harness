@@ -1,0 +1,14 @@
+node_modules/
+coverage/
+dist/
+.env
+.env.*
+!.env.example
+.DS_Store
+.pi/
+.agents/
+sessions/
+memory/
+backups/
+reports/
+*.log

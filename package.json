@@ -1,0 +1,17 @@
+{
+  "name": "axel-harness",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --experimental-strip-types --test tests/evaluation-labels.test.ts tests/catalog.test.ts tests/retrieval.test.ts tests/router.test.ts tests/cli.test.ts",
+    "evaluate": "node --experimental-strip-types tests/evaluate.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "yaml": "2.9.0"
+  },
+  "devDependencies": {
+    "@types/node": "22.19.19",
+    "typescript": "5.9.3"
+  }
+}
