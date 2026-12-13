@@ -509,7 +509,6 @@ export async function createSkillCatalog(options: CatalogOptions): Promise<Skill
         currentDiagnostics = [...currentDiagnostics, makeDiagnostic("watch-error", error instanceof Error ? error.message : "Refresh failed")];
       });
     }, 30);
-    fullRefreshTimer.unref?.();
   };
 
   const schedulePathRefresh = (filePath: string): void => {
@@ -521,7 +520,6 @@ export async function createSkillCatalog(options: CatalogOptions): Promise<Skill
         currentDiagnostics = [...currentDiagnostics, makeDiagnostic("watch-error", error instanceof Error ? error.message : "Path refresh failed", filePath)];
       });
     }, 30);
-    timer.unref?.();
     timers.set(filePath, timer);
   };
 

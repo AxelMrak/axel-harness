@@ -2,8 +2,13 @@
   "name": "axel-harness",
   "private": true,
   "type": "module",
+  "engines": {
+    "bun": "1.3.14",
+    "node": "26.x"
+  },
   "scripts": {
     "test": "node --experimental-strip-types --test --test-concurrency=1 tests/evaluation-labels.test.ts tests/catalog.test.ts tests/retrieval.test.ts tests/router.test.ts tests/cli.test.ts tests/orquesta-core.test.ts tests/orquesta-adapter.test.ts tests/orquesta-skill-override.test.ts tests/orquesta-root-skill-adapter.test.ts tests/orquesta-safety-verification.test.ts",
+    "test:unit": "bun test tests/evaluation-labels.test.ts tests/catalog.test.ts tests/retrieval.test.ts tests/router.test.ts tests/cli.test.ts tests/orquesta-core.test.ts tests/orquesta-adapter.test.ts tests/orquesta-skill-override.test.ts tests/orquesta-root-skill-adapter.test.ts tests/orquesta-safety-verification.test.ts",
     "test:pi18": "node --experimental-strip-types --test tests/pi-1.8-lifecycle.test.mjs",
     "evaluate": "node --experimental-strip-types tests/evaluate.ts",
     "typecheck": "tsc --noEmit"
