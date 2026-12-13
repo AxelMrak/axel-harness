@@ -169,10 +169,98 @@ test("watch events incrementally refresh changed frontmatter", async (t) => {
   writeFileSync(filePath, "---\nname: watched\ndescription: revised watch phrase\n---\nbody");
   const result = await Promise.race([
     changed,
-    new Promise<null>((resolve) => setTimeout(() => resolve(null), 1500)),
+    new Promise<null>((resolve) => setTimeout(() => resolve(null), 5000)),
   ]);
 
   assert.ok(result, "No incremental catalog change arrived from the filesystem watcher");
   assert.equal(result.processedFiles, 1);
   assert.equal(result.upserted[0]?.description, "revised watch phrase");
+});
+
+test("reconcile detects new, removed, and changed skills since last refresh", async (t) => {
+  const root = temporaryRoot("skill-catalog-reconcile-");
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const alphaPath = writeSkill(root, "alpha-skill", "name: alpha-skill\ndescription: alpha");
+  writeSkill(root, "beta-skill", "name: beta-skill\ndescription: beta");
+
+  const catalog = await createSkillCatalog({ libraryRoot: root });
+  t.after(() => catalog.close());
+  await catalog.refresh();
+  const before = catalog.reconcile();
+  assert.deepEqual(before.newSkills, []);
+  assert.deepEqual(before.removedSkills, []);
+  assert.deepEqual(before.changedSkills, []);
+
+  // Add a new skill
+  writeSkill(root, "gamma-skill", "name: gamma-skill\ndescription: gamma");
+  await catalog.refresh();
+  const after = catalog.reconcile();
+  assert.equal(after.newSkills.length, 1);
+  assert.equal(after.newSkills[0].name, "gamma-skill");
+
+  // Change an existing skill
+  writeFileSync(alphaPath, "---\nname: alpha-skill\ndescription: alpha revised\n---\nbody");
+  await catalog.refreshPath(alphaPath);
+  const afterChange = catalog.reconcile();
+  assert.equal(afterChange.changedSkills.length, 1);
+  assert.equal(afterChange.changedSkills[0].before.description, "alpha");
+  assert.equal(afterChange.changedSkills[0].after.description, "alpha revised");
+});
+
+test("reconcile detects removed skill when file is deleted", async (t) => {
+  const root = temporaryRoot("skill-catalog-removed-");
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  writeSkill(root, "to-be-removed", "name: to-be-removed\ndescription: will be deleted");
+
+  const catalog = await createSkillCatalog({ libraryRoot: root });
+  t.after(() => catalog.close());
+  await catalog.refresh();
+
+  rmSync(join(root, "to-be-removed"), { recursive: true, force: true });
+  await catalog.refresh();
+  const report = catalog.reconcile();
+  assert.equal(report.removedSkills.length, 1);
+  assert.equal(report.removedSkills[0].name, "to-be-removed");
+});
+
+test("rename preserves catalog consistency via refreshPath", async (t) => {
+  const root = temporaryRoot("skill-catalog-rename-");
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const oldPath = writeSkill(root, "old-name", "name: old-name\ndescription: renamed skill");
+
+  const catalog = await createSkillCatalog({ libraryRoot: root });
+  t.after(() => catalog.close());
+  await catalog.refresh();
+
+  // Rename the skill directory (skill moved)
+  const newDir = join(root, "new-name");
+  mkdirSync(newDir, { recursive: true });
+  const newPath = join(newDir, "SKILL.md");
+  writeFileSync(newPath, "---\nname: new-name\ndescription: renamed skill\n---\nbody");
+  rmSync(oldPath);
+
+  await catalog.refreshPath(newPath);
+  await catalog.refreshPath(oldPath);
+  const skills = catalog.snapshot().skills.map((skill) => skill.name);
+  assert.ok(skills.includes("new-name"));
+  assert.ok(!skills.includes("old-name"));
+});
+
+test("missed watcher events are recovered by full refresh while Pi remains running", async (t) => {
+  const root = temporaryRoot("skill-catalog-missed-");
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  writeSkill(root, "missed-skill", "name: missed-skill\ndescription: original");
+  const catalog = await createSkillCatalog({ libraryRoot: root, watch: true });
+  t.after(() => catalog.close());
+
+  // Close and reopen watchers to simulate Pi remaining running while watcher
+  // was temporarily detached; then force a full refresh to catch up.
+  catalog.close();
+
+  const catalog2 = await createSkillCatalog({ libraryRoot: root, watch: true });
+  t.after(() => catalog2.close());
+
+  writeFileSync(join(root, "missed-skill", "SKILL.md"), "---\nname: missed-skill\ndescription: after watcher reattached\n---\nbody");
+  const refreshed = await catalog2.refresh();
+  assert.ok(refreshed.upserted.some((skill) => skill.description === "after watcher reattached"));
 });

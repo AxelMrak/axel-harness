@@ -9,6 +9,7 @@ import type {
   CatalogListener,
   CatalogOptions,
   CatalogSnapshot,
+  CatalogDriftReport,
   NativeInvocation,
   SkillCatalog,
   SkillMetadata,
@@ -234,6 +235,7 @@ export async function createSkillCatalog(options: CatalogOptions): Promise<Skill
   }
 
   const entries = new Map<string, SkillMetadata>();
+  const previousEntries = new Map<string, SkillMetadata>();
   const listeners = new Set<CatalogListener>();
   const watchers: FSWatcher[] = [];
   const timers = new Map<string, ReturnType<typeof setTimeout>>();
@@ -433,6 +435,8 @@ export async function createSkillCatalog(options: CatalogOptions): Promise<Skill
     if (before && !after) removedIds.push(id);
     if (after && (!before || !equalSkill(before, after))) upserted.push(after);
     if (upserted.length > 0 || removedIds.length > 0) revision += 1;
+    previousEntries.clear();
+    for (const [entryId, skill] of entries) previousEntries.set(entryId, skill);
     entries.clear();
     for (const [entryId, skill] of next) entries.set(entryId, skill);
     currentDiagnostics = localDiagnostics;
@@ -460,12 +464,41 @@ export async function createSkillCatalog(options: CatalogOptions): Promise<Skill
     }
     for (const id of entries.keys()) if (!next.has(id)) removedIds.push(id);
     if (revision === 0 || upserted.length > 0 || removedIds.length > 0) revision += 1;
+    previousEntries.clear();
+    for (const [entryId, skill] of entries) previousEntries.set(entryId, skill);
     entries.clear();
     for (const [id, skill] of next) entries.set(id, skill);
     currentDiagnostics = localDiagnostics;
     const changeSet = { revision, processedFiles, upserted, removedIds, diagnostics: [...localDiagnostics] };
     emit(changeSet);
     return changeSet;
+  };
+
+  const reconcile = (): CatalogDriftReport => {
+    const current = snapshot();
+    const currentIds = new Set(current.skills.map((skill) => skill.id));
+    const previousIds = new Set([...previousEntries.values()].map((skill) => skill.id));
+    // newSkills: in current snapshot but not previously tracked
+    const newSkills = current.skills.filter((skill) => !previousIds.has(skill.id));
+    // removedSkills: previously tracked but no longer in current snapshot
+    const previousSkills = [...previousEntries.values()];
+    const removedSkills = previousSkills.filter((skill) => !currentIds.has(skill.id));
+    // changedSkills: same id, different metadata
+    const changedSkills: Array<{ before: SkillMetadata; after: SkillMetadata }> = [];
+    for (const skill of current.skills) {
+      const before = previousEntries.get(skill.id);
+      if (before && !equalSkill(before, skill)) changedSkills.push({ before, after: skill });
+    }
+    // unauthorizedSkills: newly discovered skills not yet authorized
+    const unauthorizedSkills = newSkills.filter((skill) => skill.nativeInvocation !== "manual-only");
+    // staleSkills: skills whose metadata changed since last tracked version
+    const staleSkills = changedSkills.map((change) => change.after);
+
+    // Establish current state as baseline for the next reconciliation.
+    previousEntries.clear();
+    for (const [entryId, skill] of entries) previousEntries.set(entryId, skill);
+
+    return { newSkills, removedSkills, changedSkills, unauthorizedSkills, staleSkills };
   };
 
   const scheduleFullRefresh = (): void => {
@@ -496,6 +529,7 @@ export async function createSkillCatalog(options: CatalogOptions): Promise<Skill
     snapshot,
     refresh,
     refreshPath,
+    reconcile,
     subscribe(listener) {
       listeners.add(listener);
       return () => listeners.delete(listener);

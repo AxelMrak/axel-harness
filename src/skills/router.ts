@@ -167,6 +167,9 @@ export async function createSkillRouter(options: CatalogOptions): Promise<SkillR
     async refreshPath(filePath: string) {
       return catalog.refreshPath(filePath);
     },
+    reconcile() {
+      return catalog.reconcile();
+    },
     close() {
       unsubscribe();
       catalog.close();
