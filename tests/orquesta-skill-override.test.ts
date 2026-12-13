@@ -6,6 +6,7 @@ import {
   type PiToolCallEvent,
   type PiToolCallApi,
 } from "../src/orquesta/pi-adapter.ts";
+import type { SkillAuthorizationManifest } from "../src/orquesta/authorization.ts";
 import type {
   SkillMetadata,
   SkillRecommendation,
@@ -79,6 +80,24 @@ function makePolicy(overrides: Partial<PiSubagentSkillAgentPolicy> = {}): PiSuba
 function installObserver(
   router: Pick<SkillRouter, "recommend" | "resolve"> = makeRouter(),
   resolvePolicy: (agentName: string, skill: SkillMetadata) => PiSubagentSkillAgentPolicy | undefined = () => makePolicy(),
+  manifest = {
+    version: 1,
+    entries: [
+      {
+        id: skill.id,
+        name: skill.name,
+        canonicalPath: skill.canonicalPath,
+        scopes: ["child-subagent"],
+        source: "canonical-library",
+        nativeInvocation: "enabled",
+        invocationRestriction: "none",
+        description: "Test trusted skill",
+        version: 1,
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      },
+    ],
+  } as unknown as SkillAuthorizationManifest,
 ) {
   let handler: ((event: PiToolCallEvent) => void | Promise<void>) | undefined;
   const pi = {
@@ -88,7 +107,7 @@ function installObserver(
       return () => { handler = undefined; };
     },
   } as unknown as PiToolCallApi;
-  const dispose = registerPiSubagentSkillOverrideHook(pi, router, resolvePolicy);
+  const dispose = registerPiSubagentSkillOverrideHook(pi, router, resolvePolicy, () => manifest);
   return {
     dispose,
     invoke: async (event: PiToolCallEvent) => {

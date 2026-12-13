@@ -26,6 +26,10 @@ import type {
   WorkflowTrack,
 } from "./types.ts";
 import type { SkillMetadata, SkillRecommendation, SkillRouter } from "../skills/types.ts";
+import {
+  evaluateAuthorization,
+  type SkillAuthorizationManifest,
+} from "./authorization.ts";
 
 export type NativeTodoStatus = "pending" | "in_progress" | "completed" | "deleted";
 
@@ -534,6 +538,7 @@ export function registerPiSubagentSkillOverrideHook(
   pi: PiToolCallApi,
   router: Pick<SkillRouter, "recommend" | "resolve">,
   resolveAgentPolicy: (agentName: string, skill: SkillMetadata) => PiSubagentSkillAgentPolicy | undefined,
+  getAuthorizationManifest: () => SkillAuthorizationManifest | undefined,
 ): () => void {
   return pi.on("tool_call", (event) => {
     const planned = plannedSubagentCall(event);
@@ -541,6 +546,19 @@ export function registerPiSubagentSkillOverrideHook(
     try {
       const skill = resolvedModelInvocableSkill(router, planned.task);
       if (!skill) return;
+      const manifest = getAuthorizationManifest();
+      const authorization = manifest
+        ? evaluateAuthorization(
+            manifest,
+            skill.id,
+            skill.name,
+            skill.canonicalPath,
+            "child-subagent",
+            skill,
+            { workspaceId: undefined },
+          )
+        : { authorized: false, reason: "no authorization manifest configured" };
+      if (!authorization.authorized) return;
       const agentPolicy = resolveAgentPolicy(planned.agentName, skill);
       if (!agentPolicy || agentPolicy.inheritSkills || !agentPolicy.canResolveSkill) return;
       if (agentPolicy.effectiveContext !== "fresh") return;

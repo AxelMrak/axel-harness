@@ -1,6 +1,10 @@
 import { realpathSync } from "node:fs";
 import { dirname, isAbsolute } from "node:path";
 import type { SkillMetadata, SkillRouter } from "../skills/types.ts";
+import {
+  evaluateAuthorization,
+  type SkillAuthorizationManifest,
+} from "./authorization.ts";
 
 const MAX_PROMPT_CHARS = 16_384;
 const MAX_SKILL_NAME_CHARS = 128;
@@ -119,6 +123,8 @@ function toPiSkill(skill: SkillMetadata): PiPromptSkill {
 export function registerPiRootSkillActivationHook(
   pi: PiBeforeAgentStartApi,
   router: Pick<SkillRouter, "recommend" | "resolve">,
+  getAuthorizationManifest: () => SkillAuthorizationManifest | undefined,
+  _context?: { workspaceId?: string; revision?: string; track?: string; phase?: string },
 ): () => void {
   return pi.on("before_agent_start", (event, context) => {
     if (
@@ -141,6 +147,26 @@ export function registerPiRootSkillActivationHook(
     if (!selected) return;
     const key = selected.name.toLocaleLowerCase("en-US");
     if (options.skills.some((skill) => skill.name.toLocaleLowerCase("en-US") === key)) return;
+
+    const manifest = getAuthorizationManifest();
+    const authorization = manifest
+      ? evaluateAuthorization(
+          manifest,
+          selected.id,
+          selected.name,
+          selected.canonicalPath,
+          "root-turn",
+          selected,
+          {
+            workspaceId: _context?.workspaceId,
+            revision: _context?.revision,
+            track: _context?.track,
+            phase: _context?.phase,
+          },
+        )
+      : { authorized: false, reason: "no authorization manifest configured" };
+
+    if (!authorization.authorized) return;
 
     options.skills = [...options.skills, toPiSkill(selected)];
   });

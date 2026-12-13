@@ -11,6 +11,7 @@ const adapterModule = await import(adapterModulePath).catch(() => undefined) as 
   registerPiRootSkillActivationHook?: (
     pi: BeforeAgentStartApi,
     router: Pick<SkillRouter, "recommend" | "resolve">,
+    getAuthorizationManifest: () => { version: number; entries: Array<{ id: string; name: string; canonicalPath: string; scopes: string[]; source: string; nativeInvocation: string; invocationRestriction: string; description: string; version: number; createdAt: string; updatedAt: string }> } | undefined,
   ) => () => void;
 } | undefined;
 const registerPiRootSkillActivationHook = adapterModule?.registerPiRootSkillActivationHook;
@@ -76,7 +77,10 @@ function userEvent(prompt: string, options = baseOptions()): BeforeAgentStartEve
   return { type: "before_agent_start", messageType: "user", prompt, systemPromptOptions: options };
 }
 
-function installHook(router: Pick<SkillRouter, "recommend" | "resolve">) {
+function installHook(
+  router: Pick<SkillRouter, "recommend" | "resolve">,
+  manifestEntries?: Array<{ id: string; name: string; canonicalPath: string; description?: string }>,
+) {
   let handler: ((event: BeforeAgentStartEvent, context: HookContext) => void) | undefined;
   const pi = {
     on(event: "before_agent_start", callback: (event: BeforeAgentStartEvent, context: HookContext) => void) {
@@ -86,7 +90,20 @@ function installHook(router: Pick<SkillRouter, "recommend" | "resolve">) {
     },
   } as BeforeAgentStartApi;
   if (typeof registerPiRootSkillActivationHook !== "function") assert.fail("root-turn hook export is missing");
-  const dispose = registerPiRootSkillActivationHook(pi, router);
+  const dispose = registerPiRootSkillActivationHook(pi, router, () => ({
+    version: 1,
+    entries: (manifestEntries ?? []).map((entry) => ({
+      ...entry,
+      scopes: ["root-turn"],
+      source: "canonical-library",
+      nativeInvocation: "enabled",
+      invocationRestriction: "none",
+      description: entry.description ?? "Test skill",
+      version: 1,
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    })),
+  }));
   return {
     dispose,
     invoke(event: BeforeAgentStartEvent, context: HookContext = {}) {
@@ -116,7 +133,7 @@ async function createSyntheticRouter() {
 test("activates one trusted canonical skill that is model-invocable but absent from global skill paths", async (t) => {
   const fixture = await createSyntheticRouter();
   t.after(() => { fixture.router.close(); rmSync(fixture.library, { recursive: true, force: true }); });
-  const hook = installHook(fixture.router);
+  const hook = installHook(fixture.router, [{ id: `canonical-library:accessible-form/SKILL.md`, name: "accessible-form", canonicalPath: realpathSync(fixture.accessibleForm) }]);
   t.after(hook.dispose);
   const original = baseOptions();
   const event = userEvent("Build an accessible form with keyboard navigation and validation messages", baseOptions({ ...original }));
@@ -137,7 +154,7 @@ test("activates one trusted canonical skill that is model-invocable but absent f
 test("reselects task-local metadata on each request and does not leak old or empty selections", async (t) => {
   const fixture = await createSyntheticRouter();
   t.after(() => { fixture.router.close(); rmSync(fixture.library, { recursive: true, force: true }); });
-  const hook = installHook(fixture.router);
+  const hook = installHook(fixture.router, [{ id: `canonical-library:web-dialog/SKILL.md`, name: "web-dialog", canonicalPath: realpathSync(fixture.webDialog) }, { id: `canonical-library:data-migration/SKILL.md`, name: "data-migration", canonicalPath: realpathSync(fixture.dataMigration) }]);
   t.after(hook.dispose);
   const base = baseOptions();
   const first = userEvent("Plan a web dialog with modal focus management and keyboard interaction", baseOptions({ skills: [...base.skills] }));
@@ -157,7 +174,7 @@ test("reselects task-local metadata on each request and does not leak old or emp
 test("re-evaluates relevant same-task follow-ups without storing task or session state", async (t) => {
   const fixture = await createSyntheticRouter();
   t.after(() => { fixture.router.close(); rmSync(fixture.library, { recursive: true, force: true }); });
-  const hook = installHook(fixture.router);
+  const hook = installHook(fixture.router, [{ id: `canonical-library:accessible-form/SKILL.md`, name: "accessible-form", canonicalPath: realpathSync(fixture.accessibleForm) }, { id: `canonical-library:web-dialog/SKILL.md`, name: "web-dialog", canonicalPath: realpathSync(fixture.webDialog) }, { id: `canonical-library:data-migration/SKILL.md`, name: "data-migration", canonicalPath: realpathSync(fixture.dataMigration) }]);
   t.after(hook.dispose);
   const first = userEvent("Build an accessible form with keyboard navigation and validation messages");
   const followUp = userEvent("For that form, verify focus movement, labels, and validation feedback");
@@ -187,7 +204,7 @@ test("does not automatically activate manual-only, excluded, or untrusted skills
     rmSync(fixture.library, { recursive: true, force: true });
     rmSync(untrustedRoot, { recursive: true, force: true });
   });
-  const hook = installHook(router);
+  const hook = installHook(router, []);
   t.after(hook.dispose);
   const manual = userEvent("Use the manual-only guide for risk-sensitive security workflows");
   const excluded = userEvent("Use excluded-guide for privileged account recovery");
@@ -206,7 +223,7 @@ test("does not automatically activate manual-only, excluded, or untrusted skills
 test("does not duplicate a selected skill already contributed by Pi or another extension", async (t) => {
   const fixture = await createSyntheticRouter();
   t.after(() => { fixture.router.close(); rmSync(fixture.library, { recursive: true, force: true }); });
-  const hook = installHook(fixture.router);
+  const hook = installHook(fixture.router, []);
   t.after(hook.dispose);
   const existing: PromptSkill = {
     name: "accessible-form",
@@ -229,7 +246,7 @@ test("does not duplicate a selected skill already contributed by Pi or another e
 test("skips activation when prompt replacement, an extension skills section, or no native reader owns the prompt", async (t) => {
   const fixture = await createSyntheticRouter();
   t.after(() => { fixture.router.close(); rmSync(fixture.library, { recursive: true, force: true }); });
-  const hook = installHook(fixture.router);
+  const hook = installHook(fixture.router, []);
   t.after(hook.dispose);
   const query = "Build an accessible form with keyboard navigation and validation messages";
   const replacedPrompt = userEvent(query, baseOptions({ forceSystemPrompt: "extension-owned full prompt" }));
@@ -265,7 +282,7 @@ test("fails closed on oversized metadata and skips an already-aborted run", asyn
     },
     resolve(id: string) { return fixture.router.resolve(id); },
   };
-  const hook = installHook(router);
+  const hook = installHook(router, []);
   t.after(hook.dispose);
   const oversized = userEvent("Find large metadata detail detail in this synthetic skill");
   const longPrompt = userEvent("x".repeat(16_385));
@@ -294,7 +311,7 @@ test("does not retain activation after a routing failure and can recover on the 
     },
     resolve(id: string) { return fixture.router.resolve(id); },
   };
-  const hook = installHook(router);
+  const hook = installHook(router, [{ id: `canonical-library:accessible-form/SKILL.md`, name: "accessible-form", canonicalPath: realpathSync(fixture.accessibleForm) }]);
   t.after(hook.dispose);
   const failed = userEvent("Build an accessible form with keyboard navigation and validation messages");
 
