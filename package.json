@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node --experimental-strip-types --test tests/evaluation-labels.test.ts tests/catalog.test.ts tests/retrieval.test.ts tests/router.test.ts tests/cli.test.ts",
+    "test": "node --experimental-strip-types --test tests/evaluation-labels.test.ts tests/catalog.test.ts tests/retrieval.test.ts tests/router.test.ts tests/cli.test.ts tests/orquesta-core.test.ts tests/orquesta-adapter.test.ts tests/orquesta-skill-override.test.ts",
     "evaluate": "node --experimental-strip-types tests/evaluate.ts",
     "typecheck": "tsc --noEmit"
   },
