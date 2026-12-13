@@ -1,6 +1,6 @@
 # axel-harness
 
-A small Pi harness prototype. F2's offline skill catalog/router and the Orquesta core are implemented; F3 production integration is complete and contract-tested against Pi 1.8.0, pending final review of unresolved safety-net and provider-fallback verification.
+A small Pi harness prototype. F2's offline skill catalog/router and the Orquesta core are implemented. F3 is not production-ready: child safety and provider fallback remain unverified, the normal extension does not start catalog watching or register the child hook, and a live bounded model evaluation remains outstanding.
 
 ## Baseline
 
@@ -15,7 +15,7 @@ A small Pi harness prototype. F2's offline skill catalog/router and the Orquesta
 
 ## Verify
 
-Requires Node.js 26.x. Run `npm ci`, `npm test`, and `npm run typecheck`. `npm test` runs serially because the filesystem-watcher contract test missed events under parallel load; its assertions remain enabled.
+Requires Node.js 26.x and Bun 1.3.14. CI runs `bun install --frozen-lockfile`, `bun run test:unit`, `npm ci`, `npm run typecheck`, and `npm run test:pi18`. The catalog watcher test exposed a macOS startup race: `fs.watch()` returns before its event backend is ready, so an immediate file edit can be missed. `watch()` now schedules one catch-up reconciliation after watcher setup; assertions and timeouts were not weakened.
 
 The Pi 1.8.0 lifecycle profile uses temporary synthetic skills and the installed `ExtensionRunner`/prompt builder. It does not load user settings or call a model provider. Set `PI_CODING_AGENT_PACKAGE` to the installed Pi 1.8.0 package root before running:
 
@@ -23,7 +23,7 @@ The Pi 1.8.0 lifecycle profile uses temporary synthetic skills and the installed
 PI_CODING_AGENT_PACKAGE=/path/to/pi-1.8.0/node_modules/@earendil-works/pi-coding-agent npm run test:pi18
 ```
 
-The root-turn adapter is opt-in and requires a host-provided F2 router configured with trusted scopes and explicit exclusions. It does not change the global skill loadout; no selective symlink/settings migration is recommended without evidence that a skill must always be present. Remaining F3 gates: child safety-net (rpiv-todo has no atomic compare-and-set) and provider fallback (blocked by CC Safety Net). No F4 work is included.
+The root-turn adapter requires a host-provided F2 router configured with trusted scopes and explicit exclusions. The installed extension currently omits `catalog.watch()` and does not pass `resolveAgentPolicy`, so live catalog watching and child-subagent activation are not registered in the normal runtime. The child safety gate remains blocked by rpiv-todo's lack of atomic compare-and-set; provider-fallback verification remains blocked pending a supported isolated test harness. A live model-backed evaluation is also outstanding; do not use the blocked GPT-6.2 Sol fallback. No global loadout changes or F4 work are included.
 
 ## Optional F2 comparison evaluation
 

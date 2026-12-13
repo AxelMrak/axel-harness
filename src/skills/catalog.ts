@@ -553,6 +553,7 @@ export async function createSkillCatalog(options: CatalogOptions): Promise<Skill
           currentDiagnostics = [...currentDiagnostics, makeDiagnostic("watch-error", error instanceof Error ? error.message : "Unable to watch scope", scope.root, scope.id)];
         }
       }
+      if (watchers.length > 0) scheduleFullRefresh();
     },
     close() {
       if (closed) return;

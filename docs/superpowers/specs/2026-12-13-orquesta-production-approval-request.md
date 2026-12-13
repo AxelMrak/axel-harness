@@ -116,23 +116,41 @@ None to `~/.pi/agent/settings.json`, symlinks, frontmatter, or global loadout. T
 
 ## 5. Verification Plan
 
-| Check | Command | Expected | Status |
-|-------|---------|----------|--------|
-| Unit tests | `npm test` | All pass | 91/91 pass |
-| Type checking | `npm run typecheck` | Clean | Clean |
-| Pi 1.8.0 lifecycle | `PI_CODING_AGENT_PACKAGE=<pkg> npm run test:pi18` | 2/2 pass | 2/2 pass |
-| FAST/STANDARD/DEEP eval | `node tests/evaluation-fast-standard-deep.ts` | 5/5 pass | 5/5 pass |
-| Runtime smoke test | `node tests/runtime-smoke-test.ts` | 15/15 pass | 15/15 pass |
+| Check | Command | Result |
+|-------|---------|--------|
+| Node unit suite | `npm test` | 91/91 on 10 consecutive post-fix runs |
+| Bun unit suite | `bun run test:unit` | 91/91 |
+| Type checking | `npm run typecheck` | Clean |
+| Pi 1.8.0 lifecycle | `PI_CODING_AGENT_PACKAGE=<pkg> npm run test:pi18` | 2/2 |
+| Deterministic FAST/STANDARD/DEEP cases | `node --experimental-strip-types tests/evaluation-fast-standard-deep.ts` | 5/5; not model-backed |
+| Runtime smoke | `node --experimental-strip-types tests/runtime-smoke-test.ts` | 15/15; offline |
+| Production Pi startup | `pi --help` | Orquesta extension auto-loaded and catalog baseline logged; no user model turn exercised |
 
-## 6. Unresolved Safety Gates (documented, not resolved)
+## 6. Consolidated F3 Decision — Not Production-Ready
 
-These gates remain **unresolved** and do **not** block this production registration preparation. They must be tracked separately:
+### Catalog watcher failure (#93)
 
-### Gate 1: Child Safety-Net
-rpiv-todo has no atomic compare-and-set. Arbitrary direct concurrent native mutations cannot be made race-free by the Orquesta adapter. No approved verification path exists.
+The failing assertion was `tests/catalog.test.ts:175`: no watcher-driven change reached the listener. On macOS, `fs.watch()` can return before its FSEvents backend is ready; the test writes immediately after catalog creation, inside that startup gap. The correction schedules the existing debounced full reconciliation once watcher setup succeeds. This catches startup-gap writes without retries, a longer timeout, or weakened assertions. `npm test` passed 91/91 in 10 consecutive post-fix runs.
 
-### Gate 2: Provider Fallback
-Dummy `.env` fixture was blocked by CC Safety Net. Cannot bypass. No verification possible.
+### Child safety-net — unresolved
+
+rpiv-todo exposes no atomic compare-and-set. Orquesta serializes its own adapter writes, but arbitrary direct concurrent native todo mutations remain outside that serialization and can race or overwrite state. No safe test can establish race-freedom without the primitive or a host-wide mutation boundary.
+
+**Practical alternatives:** add native CAS/transaction support in rpiv-todo (out of this frozen scope), or explicitly authorize a host policy that prevents all competing native mutations. Existing native permissions must not be bypassed.
+
+### Provider fallback — unresolved
+
+The previously used dummy `.env` fixture was denied by CC Safety Net; it was not bypassed. A follow-up isolated Node import of the installed `pi-model-fallback` TypeScript entrypoint stopped with `ERR_UNSUPPORTED_NODE_MODULES_TYPE_STRIPPING` because Node does not strip TypeScript inside `node_modules`. No supported isolated provider-fallback test harness was established; no live provider request was made.
+
+**Practical alternatives:** provide/use a supported Pi ExtensionRunner-based synthetic-provider test harness with temporary project-local config and no `.env` or credentials, or obtain a test procedure from the extension maintainer. Do not disable CC Safety Net or use production credentials for a fixture.
+
+### Normal runtime and model evaluation — incomplete
+
+The normal `pi --help` startup auto-loaded `~/.pi/agent/extensions/orquesta.ts` and logged catalog initialization. Source inspection shows that entrypoint never calls `catalog.watch()` and omits `resolveAgentPolicy` when calling `registerOrquestaPiExtensions`; therefore runtime catalog updates and child-subagent skill augmentation are not active. Root-turn hook registration is present, but no live model turn was made. The existing 5-case evaluation is deterministic/offline, not model-backed. The previously blocked GPT-6.2 Sol path remains unused; no provider substitution or OAuth retry was attempted.
+
+**External-change boundary:** fixing the installed extension requires modifying `~/.pi/agent/extensions/orquesta.ts`, outside this repository. No such change was made. The operator must explicitly authorize an update to that file and provide an approved live-model/test path before those gates can be closed.
+
+**Decision:** do not claim F3 complete, do not merge the dev-to-main phase PR, and do not start F4. The implementation PR to `dev` remains gated on runtime wiring and supported verification evidence; no PR was opened or merged in this turn.
 
 ## 7. What Is NOT Changing
 
@@ -146,15 +164,18 @@ Dummy `.env` fixture was blocked by CC Safety Net. Cannot bypass. No verificatio
 
 ## 8. Approval Request
 
-**Operator approval needed for:**
-1. The 14-skill authorization batch in `~/.pi/agent/orquesta-authorization.json`
-2. Production registration entrypoint (`registerOrquestaPiExtensions`)
-3. Pi extension at `~/.pi/agent/extensions/orquesta.ts` for normal runtime loading
-4. Rollback procedure as documented
-5. Acknowledgment that 2 safety gates remain unresolved
+The 14-skill manifest and extension entrypoint were previously approved. This document records current blockers rather than requesting those approvals again.
 
-**Not requesting:**
+**Before production readiness:**
+
+1. Explicitly authorize changes to the installed extension at `~/.pi/agent/extensions/orquesta.ts` to start catalog watching and supply a valid host policy resolver for child calls.
+2. Provide a supported isolated provider-fallback test path with synthetic providers and no `.env` or production credentials.
+3. Resolve the child safety-net through native atomic CAS or an explicitly approved host-wide mutation boundary.
+4. Provide an approved live-model path for the bounded evaluation without retrying or substituting the blocked GPT-6.2 Sol route.
+
+**Not requested:**
+
 - F4 initiation
-- `dev`-to-`main` PR
+- A `dev`-to-`main` PR before all F3 gates pass
 - Changes to Pi settings, symlinks, or global loadout
-- Resolution of child safety-net or provider fallback gates
+- Disabling CC Safety Net or bypassing native permissions
