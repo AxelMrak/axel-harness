@@ -1,52 +1,47 @@
 # Orquesta Core and Adaptive Workflows — Design
 
-**Status:** Proposed core/workflow slice for review. Skill activation is a separate, open design item; no activation implementation is covered here.
+**Status:** Approved core/workflow slice. Skill activation remains a separate, open design item and is not implemented here.
 
-## Goal
+## Goal and scope
 
-Add a small deterministic Orquesta core that helps the existing Pi Lead choose a bounded engineering workflow and retain auditable progress, without replacing Pi, pi-subagents, or rpiv-todo.
+Add a small deterministic TypeScript core that helps the existing Pi Lead choose bounded engineering workflows and retain honest progress, without replacing Pi, pi-subagents, or rpiv-todo. The core has no model/provider, filesystem, network, or shell dependency and makes no auxiliary model calls.
 
-## Scope
+Included: independent task dimensions; FAST/STANDARD/DEEP policies; implementation/debugging/research/review/other task kinds; advisory/planning/authorized-execution intent; versioned state transitions; bounded evidence; an opt-in Pi adapter; portable unit/contract tests.
 
-- TypeScript policy/state code independent of Pi, providers, and persistence.
-- FAST, STANDARD, and DEEP workflow policies and the initial `implement`, `debug`, `research`, and `review` tracks.
-- An optional Pi adapter that delegates lifecycle to existing `pi-subagents` and task persistence to the already-installed `rpiv-todo` tool.
-- Host-observed evidence and explicit partial/blocked/verified outcomes.
-- Portable unit and contract tests; isolated Pi integration tests where existing safety controls permit.
+Excluded: memory backends, context pruning/compaction, AEL, provider routing/fallback changes, safety-net changes, global settings/agent edits, mandatory plan files, and F4 work.
 
-Not included: memory backends, context pruning/compaction, AEL, provider routing/fallback changes, safety-net changes, automatic installation into global Pi settings, or F4 work.
+## Policy and authority
 
-## Architecture
+- **Track** (FAST/STANDARD/DEEP), **task kind**, and **intent** are separate fields. Escalating track or returning to an earlier phase never changes intent or grants tools/authority.
+- Research and planning intent cannot imply implementation. `authorized-execution` records explicit user authorization already present in the interaction; it is not minted by a track choice or model-generated state transition. Native tool permissions remain the actual host boundary.
+- The Lead handles semantic classification and may recommend or explicitly revise track/kind. Pure policy validates invariants, limits concurrency to three, and supports escalation/reopening with a bounded reason/evidence reference.
+- FAST is one low-risk atomic task, with no plan file or child by default. STANDARD records acceptance and tasks in rpiv-todo and verifies when applicable. DEEP handles multi-module/high-impact work with safe handoffs, stable-point review, and at most three concurrent children. Fresh children remain the default.
+- Tracks reuse existing roles and pi-subagents lifecycle. Agent-management and session-sharing capabilities remain available; sharing is never enabled automatically. No model/provider switch or second scheduler is introduced.
 
-1. **Core (`src/orquesta/`)**: pure policy functions, workflow/task types, schema validation, and immutable state transitions. It performs no model, filesystem, network, shell, or Pi calls.
-2. **Pi adapter (`extensions/orquesta/`)**: opt-in glue only. It maps host events/tools to core ports and invokes the existing `todo` and `subagent` tools when requested. It does not create a second scheduler or agent runtime.
-3. **Persistence**: rpiv-todo's task list is canonical. Orquesta stores only a versioned JSON value under each existing task's `metadata.orquesta`; it does not keep a parallel task DAG or transcript database. Unsupported/malformed metadata fails closed with a diagnostic rather than being silently reset.
-4. **Session boundaries**: rpiv-todo's existing per-session, branch-aware replay remains authoritative. The parent session owns its tasks and records child outcomes after they return. Children do not write to the parent's task state, and Orquesta does not merge state across sessions or branches.
-5. **Host integration**: existing Pi tool results are observed, not rewritten. Persist only bounded references and outcome fields such as tool-call ID, tool name, error status, and Bash exit code; do not persist raw commands, tool output, or user text as evidence.
+## State and persistence
 
-The core has no provider/model dependency and makes no auxiliary model calls. The Lead remains responsible for semantic classification and may explicitly override a suggested track or depth. The core validates hard limits and state transitions.
+rpiv-todo's task list is canonical; Orquesta adds only versioned JSON under each existing task's `metadata.orquesta`, not a shadow DAG or transcript database. Native statuses remain pending/in-progress/completed/deleted. Orquesta distinguishes active, paused, blocked, partial, verified, and finished-unverified as needed; native `completed` alone never means verified, and tasks may finish unverified without forced tests or tool calls.
 
-## Workflow policy
+State is isolated by rpiv-todo's session and branch replay. The parent records child outcomes after return; children cannot write the parent's task state. Updates are immutable and carry a per-task revision. The pure transition function rejects stale expected revisions. The adapter serializes its own writes and checks readback; malformed, stale, or conflicting state is surfaced, never silently reset. rpiv-todo has no atomic compare-and-set: direct native metadata writes can bypass these checks. The adapter must detect/reconcile observable conflicts where possible and must not claim race-free protection against arbitrary concurrent native writes.
 
-- **FAST**: one low-risk, atomic task; no plan file or child by default; run a focused check when applicable.
-- **STANDARD**: bounded multi-step work; persist acceptance criteria and tasks in rpiv-todo; verify before marking complete.
-- **DEEP**: multi-module, high-impact, or independently parallelizable work; explicit acceptance criteria, safe handoffs, review at stable milestones, and no more than three concurrent children.
-- Fresh child context remains the default. Existing role/capability limits, worker/reviewer/scout definitions, agent-management tools, and session-sharing capabilities remain unchanged; sharing is never enabled automatically.
-- Track policies reuse existing roles and native subagent lifecycle. They do not rewrite agent definitions or choose a different provider/model.
+## Evidence and completion
 
-## State and evidence
+Evidence is bounded structured data bound to task ID, pseudonymous workspace ID, acceptance-criterion ID, evidence kind, and code/environment revision. A revision change invalidates affected evidence; stale references cannot verify a task. Evidence kinds support executable checks, research sources, review findings, and other appropriate non-test acceptance. Persist references/outcomes only—never raw commands, output bodies, environment values, user text, or private transcript excerpts.
 
-rpiv-todo keeps its native pending/in-progress/completed status. Orquesta metadata additionally distinguishes `blocked`, `partial`, and `verified`; only a verified task may be mapped to native `completed`. Completion requires evidence references to successful host-observed tool results for applicable acceptance checks. A child reporting `completed`, a model assertion, or an error-free result without a recognized success field is not sufficient evidence. Unknown evidence remains unverified.
+A successful tool call or Bash exit code is necessary only for checks that use it; neither alone proves an acceptance criterion. The Lead/adapter must associate suitable host-observed evidence with each applicable criterion. `verified` requires current criterion-matched evidence. `finished-unverified` permits honest completion where verification is inapplicable or unavailable; no extra tool call is required merely to change status.
 
-All persisted values must be JSON-serializable, schema-versioned, and updated immutably. No evidence record contains a raw command, output body, environment, or transcript excerpt.
+## Pi integration and enforcement boundary
+
+The optional adapter observes, but does not rewrite, host `tool_result` events and delegates task persistence/lifecycle to existing tools. It does not duplicate todo/subagent tools or intercept native calls by default. Direct native todo updates can bypass Orquesta transitions; direct subagent launches can bypass its plan. These remain available existing host powers, not Orquesta guarantees. Tests must demonstrate the bypass boundary and ensure native `completed` without current evidence is reported as finished-unverified, not verified. Any enforcement beyond Orquesta-managed calls must be separately justified.
+
+Session-local writes use revision checks and per-session serialization. Conflicts or stale metadata fail closed and are surfaced; no cross-session/branch merge occurs. The host adapter must not claim atomicity that rpiv-todo does not provide.
 
 ## Skill activation boundary
 
-Skill activation is deliberately excluded from this slice pending a separate compatibility design. The core may consume skill-routing metadata, but it will not load or inject skill bodies. Any later task-local activation must preserve native Pi invocation restrictions, explicit authorization, quarantine/trust exclusions, and pi-subagents' explicit grant semantics; it must not inflate the Lead prompt or change global settings. Manual invocation is only a temporary fallback, not the accepted final behavior.
+Skill activation is excluded pending the separate compatibility design. The core may consume metadata, but it will not load or inject skill bodies. The final goal remains authorized, task-local loading without global prompt inflation; manual slash invocation is only a temporary fallback. Any implementation must preserve native invocation restrictions, explicit child grants, and trust/quarantine exclusions.
 
 ## Verification and rollback
 
-- Unit-test policy boundaries, caps, state transitions, malformed/version-mismatched metadata, and evidence acceptance.
-- Contract-test rpiv-todo serialization/replay against an isolated session fixture; verify branch isolation and child-session separation.
-- Run portable CI (`npm ci`, `npm test`, `npm run typecheck`). Test Pi integration in an isolated profile without changing global configuration or bypassing the safety net. Report blocked checks rather than weakening controls.
-- Rollback is removing/omitting the opt-in extension and leaving native Pi, pi-subagents, and rpiv-todo behavior unchanged. No global settings or agent files are modified by this design.
+Unit/contract tests cover orthogonal dimensions, intent invariance under escalation, reversible phases, revision/evidence invalidation, non-test evidence, stale/conflicting updates, native-status reconciliation, and concurrency limits. Isolated Pi tests must probe direct native todo/subagent bypass and event observations without changing global config or bypassing the safety net. Run portable CI (`npm ci`, `npm test`, `npm run typecheck`). Report blocked checks rather than weakening controls.
+
+Rollback is omitting the opt-in adapter; native Pi, pi-subagents, and rpiv-todo behavior remains unchanged. No global settings or agent files are modified.
