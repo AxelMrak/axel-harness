@@ -118,13 +118,16 @@ None to `~/.pi/agent/settings.json`, symlinks, frontmatter, or global loadout. T
 
 | Check | Command | Result |
 |-------|---------|--------|
-| Node unit suite | `npm test` | 91/91 on 10 consecutive post-fix runs |
-| Bun unit suite | `bun run test:unit` | 91/91 |
+| Node unit suite | `npm test` | 93/93 |
+| Bun unit suite | `bun run test:unit` | 93/93 |
 | Type checking | `npm run typecheck` | Clean |
 | Pi 1.8.0 lifecycle | `PI_CODING_AGENT_PACKAGE=<pkg> npm run test:pi18` | 2/2 |
+| Synthetic provider fallback | `PI_CODING_AGENT_PACKAGE=<pkg> npm run test:provider-fallback` | 1/1; isolated, no external request or credentials |
 | Deterministic FAST/STANDARD/DEEP cases | `node --experimental-strip-types tests/evaluation-fast-standard-deep.ts` | 5/5; not model-backed |
 | Runtime smoke | `node --experimental-strip-types tests/runtime-smoke-test.ts` | 15/15; offline |
-| Production Pi startup | `pi --help` | Orquesta extension auto-loaded and catalog baseline logged; no user model turn exercised |
+| Bounded authenticated model evaluation | `openai-codex/gpt-6-luna` | 4/4 classification/evidence cases; not a general quality claim |
+| Controlled child integration | Pi 1.8.0 reviewer child, fresh/read-only | Authorized skill injected; required Safety Net and native `read` preflight passed; no edits or commands |
+| Production Pi startup | `pi --help` | Orquesta extension auto-loaded and catalog baseline logged; separate controlled session exercised child launch |
 
 ## 6. Consolidated F3 Decision — Not Production-Ready
 
@@ -132,25 +135,25 @@ None to `~/.pi/agent/settings.json`, symlinks, frontmatter, or global loadout. T
 
 The failing assertion was `tests/catalog.test.ts:175`: no watcher-driven change reached the listener. On macOS, `fs.watch()` can return before its FSEvents backend is ready; the test writes immediately after catalog creation, inside that startup gap. The correction schedules the existing debounced full reconciliation once watcher setup succeeds. This catches startup-gap writes without retries, a longer timeout, or weakened assertions. `npm test` passed 91/91 in 10 consecutive post-fix runs.
 
-### Child safety-net — unresolved
+### Child safety-net — verified for controlled local children; native-todo race remains a follow-up
 
-rpiv-todo exposes no atomic compare-and-set. Orquesta serializes its own adapter writes, but arbitrary direct concurrent native todo mutations remain outside that serialization and can race or overwrite state. No safe test can establish race-freedom without the primitive or a host-wide mutation boundary.
+The installed extension now registers CC Safety Net as a required child extension for the active Pi session, with `requireForAllRunners: true`; if the installed package or global package configuration is absent, child skill activation fails closed. The child policy separately verifies the effective native `read` allowlist and exact canonical skill-path resolution. A controlled, read-only reviewer child loaded the authorized `verification-before-completion` skill and completed its review without executing commands or changing files.
 
-**Practical alternatives:** add native CAS/transaction support in rpiv-todo (out of this frozen scope), or explicitly authorize a host policy that prevents all competing native mutations. Existing native permissions must not be bypassed.
+This does not make Orquesta the host-wide mutation boundary. rpiv-todo still exposes no atomic compare-and-set (CAS); Orquesta serializes only its own adapter writes, while arbitrary direct concurrent native-todo mutations remain outside that serialization and can race or overwrite state. This residual native-todo compare-and-set limitation is accepted as a non-blocking F3 follow-up; do not claim race-freedom.
 
-### Provider fallback — unresolved
+### Provider fallback — verified with an isolated synthetic-provider harness
 
-The previously used dummy `.env` fixture was denied by CC Safety Net; it was not bypassed. A follow-up isolated Node import of the installed `pi-model-fallback` TypeScript entrypoint stopped with `ERR_UNSUPPORTED_NODE_MODULES_TYPE_STRIPPING` because Node does not strip TypeScript inside `node_modules`. No supported isolated provider-fallback test harness was established; no live provider request was made.
+Added `tests/provider-fallback-synthetic.test.mjs` and the `test:provider-fallback` script. It loads the installed `pi-model-fallback` extension through Pi 1.8.0's supported SDK, uses two registered synthetic providers, sends a synthetic HTTP 429 to the source, and confirms the target responds. Temporary settings, fallback configuration, and auth path are confined to a temporary directory; no `.env`, production credentials, or external provider request is used. The focused test passed 1/1.
 
-**Practical alternatives:** provide/use a supported Pi ExtensionRunner-based synthetic-provider test harness with temporary project-local config and no `.env` or credentials, or obtain a test procedure from the extension maintainer. Do not disable CC Safety Net or use production credentials for a fixture.
+### Normal runtime and model evaluation — locally verified
 
-### Normal runtime and model evaluation — incomplete
+The authorized installed extension at `~/.pi/agent/extensions/orquesta.ts` now watches the catalog from `session_start`, disposes catalog/router/observer resources on shutdown, registers the Orquesta state-transition tool and host-observed evidence hooks, and provides a child policy resolver based on Pi's effective launch contract. Safety Net inheritance is registered through `pi-subagents`' required-child-extension API rather than inferred from ambient-extension settings; native `read` permission is checked separately. A Pi 1.8.0 startup and a controlled read-only reviewer child exercised the normal extension and child path.
 
-The normal `pi --help` startup auto-loaded `~/.pi/agent/extensions/orquesta.ts` and logged catalog initialization. Source inspection shows that entrypoint never calls `catalog.watch()` and omits `resolveAgentPolicy` when calling `registerOrquestaPiExtensions`; therefore runtime catalog updates and child-subagent skill augmentation are not active. Root-turn hook registration is present, but no live model turn was made. The existing 5-case evaluation is deterministic/offline, not model-backed. The previously blocked GPT-6.2 Sol path remains unused; no provider substitution or OAuth retry was attempted.
+A bounded four-case model-backed classification/evidence check passed 4/4 on the already authenticated `openai-codex/gpt-6-luna` model. The existing deterministic FAST/STANDARD/DEEP evaluation remains 5/5 and was not tuned. GPT-6.2 Sol was not retried or selected as a substitute. This small model sample is integration evidence, not a general model-quality claim.
 
-**External-change boundary:** fixing the installed extension requires modifying `~/.pi/agent/extensions/orquesta.ts`, outside this repository. No such change was made. The operator must explicitly authorize an update to that file and provide an approved live-model/test path before those gates can be closed.
+**External-change boundary:** the installed extension is outside the repository and was changed under the explicit authorization in this request. No global settings, manifest, native permission, skill frontmatter, or symlink was changed.
 
-**Decision:** do not claim F3 complete, do not merge the dev-to-main phase PR, and do not start F4. The implementation PR to `dev` remains gated on runtime wiring and supported verification evidence; no PR was opened or merged in this turn.
+**Decision:** F3 implementation gates are locally verified; F4 is not started. The workflow now provisions Pi 1.8.0 and `pi-model-fallback` from the committed `ci/pi-runtime` lockfile and exports their package roots dynamically. The equivalent local install and both integration suites passed. Clean-checkout verification and GitHub CI status remain pending; no PR has been opened or merged.
 
 ## 7. What Is NOT Changing
 
@@ -166,12 +169,13 @@ The normal `pi --help` startup auto-loaded `~/.pi/agent/extensions/orquesta.ts` 
 
 The 14-skill manifest and extension entrypoint were previously approved. This document records current blockers rather than requesting those approvals again.
 
-**Before production readiness:**
+**Before publication:**
 
-1. Explicitly authorize changes to the installed extension at `~/.pi/agent/extensions/orquesta.ts` to start catalog watching and supply a valid host policy resolver for child calls.
-2. Provide a supported isolated provider-fallback test path with synthetic providers and no `.env` or production credentials.
-3. Resolve the child safety-net through native atomic CAS or an explicitly approved host-wide mutation boundary.
-4. Provide an approved live-model path for the bounded evaluation without retrying or substituting the blocked GPT-6.2 Sol route.
+1. Verify the checked-in workflow from a clean checkout using only its locked runtime packages and no credentials or live model requests.
+2. Open the implementation PR to `dev` after the clean-checkout gates pass, then wait for GitHub CI before merging.
+3. Do not open the `dev`-to-`main` phase PR until all F3 gates pass; do not start F4.
+
+The native-todo CAS limitation remains an accepted follow-up risk: direct concurrent mutations outside Orquesta's adapter may race. It is not a claim of race-freedom and does not authorize native-permission changes.
 
 **Not requested:**
 

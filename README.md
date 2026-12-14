@@ -1,6 +1,6 @@
 # axel-harness
 
-A small Pi harness prototype. F2's offline skill catalog/router and the Orquesta core are implemented. F3 is not production-ready: child safety and provider fallback remain unverified, the normal extension does not start catalog watching or register the child hook, and a live bounded model evaluation remains outstanding.
+A small Pi harness prototype. F2's offline skill catalog/router and the Orquesta core are implemented. F3 production wiring is now locally verified: the installed extension starts/stops catalog watching, registers the state/evidence adapters, requires CC Safety Net for child launches, and supplies an effective child-policy resolver. Publication remains gated on clean-checkout verification, GitHub CI, and final PR review.
 
 ## Baseline
 
@@ -15,7 +15,7 @@ A small Pi harness prototype. F2's offline skill catalog/router and the Orquesta
 
 ## Verify
 
-Requires Node.js 26.x and Bun 1.3.14. CI runs `bun install --frozen-lockfile`, `bun run test:unit`, `npm ci`, `npm run typecheck`, and `npm run test:pi18`. The catalog watcher test exposed a macOS startup race: `fs.watch()` returns before its event backend is ready, so an immediate file edit can be missed. `watch()` now schedules one catch-up reconciliation after watcher setup; assertions and timeouts were not weakened.
+Requires Node.js 26.x and Bun 1.3.14. The repository workflow preserves the Bun/Node hybrid, installs the pinned Pi 1.8.0 and `pi-model-fallback` test runtime from `ci/pi-runtime/package-lock.json`, resolves package roots dynamically, then runs `npm ci`, typecheck, mandatory Pi lifecycle tests, and the synthetic provider-fallback test. No credentials or live inference are needed in CI. For local Pi integration commands, set `PI_CODING_AGENT_PACKAGE` to an installed Pi 1.8.0 package root. The catalog watcher test exposed a macOS startup race: `fs.watch()` returns before its event backend is ready, so an immediate file edit can be missed. `watch()` now schedules one catch-up reconciliation after watcher setup; assertions and timeouts were not weakened.
 
 The Pi 1.8.0 lifecycle profile uses temporary synthetic skills and the installed `ExtensionRunner`/prompt builder. It does not load user settings or call a model provider. Set `PI_CODING_AGENT_PACKAGE` to the installed Pi 1.8.0 package root before running:
 
@@ -23,7 +23,20 @@ The Pi 1.8.0 lifecycle profile uses temporary synthetic skills and the installed
 PI_CODING_AGENT_PACKAGE=/path/to/pi-1.8.0/node_modules/@earendil-works/pi-coding-agent npm run test:pi18
 ```
 
-The root-turn adapter requires a host-provided F2 router configured with trusted scopes and explicit exclusions. The installed extension currently omits `catalog.watch()` and does not pass `resolveAgentPolicy`, so live catalog watching and child-subagent activation are not registered in the normal runtime. The child safety gate remains blocked by rpiv-todo's lack of atomic compare-and-set; provider-fallback verification remains blocked pending a supported isolated test harness. A live model-backed evaluation is also outstanding; do not use the blocked GPT-6.2 Sol fallback. No global loadout changes or F4 work are included.
+The installed extension uses the host-provided trusted-scope router; it starts `catalog.watch()` on `session_start`, closes catalog/router/observer resources on shutdown, registers the Orquesta state tool and host-observed evidence hooks, and resolves child policies against Pi's effective launch contract. Child skill injection requires a fresh, skill-isolated child, canonical path resolution, native `read` permission, and a session-scoped required CC Safety Net extension. A controlled read-only reviewer child exercised that path. The synthetic provider fallback test uses Pi's SDK, temporary settings and synthetic providers only; it makes no external provider request and creates no `.env` fixture. A four-case bounded model evaluation passed on authenticated `openai-codex/gpt-6-luna`; the blocked GPT-6.2 Sol route was not invoked. rpiv-todo still lacks atomic compare-and-set, so concurrent direct native-todo mutations remain a documented follow-up risk, accepted as non-blocking for F3. No global loadout changes or F4 work are included.
+
+To reproduce the Pi integration checks from a clean checkout, install the lockfile-pinned runtime and resolve its paths dynamically:
+
+```sh
+npm ci --prefix ci/pi-runtime --ignore-scripts --no-audit --no-fund
+PI_NODE_MODULES="$(npm root --prefix ci/pi-runtime)"
+export PI_CODING_AGENT_PACKAGE="$PI_NODE_MODULES/@earendil-works/pi-coding-agent"
+export PI_MODEL_FALLBACK_PACKAGE="$PI_NODE_MODULES/pi-model-fallback"
+npm run test:pi18
+npm run test:provider-fallback
+```
+
+Both tests use offline synthetic fixtures; the provider-fallback test writes only under a temporary directory and uses no production credentials.
 
 ## Optional F2 comparison evaluation
 
