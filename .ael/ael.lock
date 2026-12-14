@@ -1,0 +1,38 @@
+{
+  "entities": {
+    "invariant.authorized_skill_selection": {
+      "verifier_files": {
+        "tests/orquesta-root-skill-adapter.test.ts": {
+          "content_hash": "543f345a85a04f3f40d4cc374d3e8fe566397a8555822895d11f3b76461957e8"
+        },
+        "tests/orquesta-safety-verification.test.ts": {
+          "content_hash": "4e46d140d45fbd03dea9207d1d5cf1c07df2668c94b21de8832410b71ccb7fd5"
+        },
+        "tests/orquesta-skill-discovery-run.test.mjs": {
+          "content_hash": "e88adcd1584bf4ff3d399901adac1c47f475ea73fa7d8b3cfe5ad09f54bccd2d"
+        },
+        "tests/orquesta-skill-override.test.ts": {
+          "content_hash": "ffee1998422977222ab3c041a8ba193ea0104dbbe1444ea3460554c6adcde235"
+        }
+      }
+    },
+    "invariant.revision_bound_acceptance": {
+      "verifier_files": {
+        "tests/orquesta-adapter.test.ts": {
+          "content_hash": "7b07304295d8313a1bc02ef1cb9a0fb2a39d3fe46c799fa69b9ac2c1d55d395f"
+        },
+        "tests/orquesta-core.test.ts": {
+          "content_hash": "db1b7972f5d6711d2b677d11207254a69721aaa5736dd9f1c67c3be9986164c4"
+        }
+      }
+    },
+    "component.orquesta_core": {
+      "signatures": {
+        "src::orquesta::state::evaluateAcceptance": {
+          "file": "src/orquesta/state.ts",
+          "signature_hash": "d36da91775eb4c6754bba11e96ea9c0e1c35dc19507f49058fbfd03e032f6b96"
+        }
+      }
+    }
+  }
+}

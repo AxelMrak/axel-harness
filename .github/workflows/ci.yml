@@ -14,6 +14,35 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Verify AEL contracts
+        env:
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          archive=ael-x86_64-unknown-linux-gnu.tar.gz
+          dir=$(mktemp -d)
+          release=https://github.com/0xff-ai/ael/releases/download/v0.2.0
+          sha=297e39eb608b076fefc2034f05e9b40861d70a663608e2b874427d4cd12f6d29
+          curl --fail --silent --show-error --location --retry 2 \
+            "$release/$archive" -o "$dir/$archive"
+          printf '%s  %s\n' "$sha" "$dir/$archive" | sha256sum --check
+          tar -xzf "$dir/$archive" -C "$dir" ael
+          test "$("$dir/ael" --version)" = 'ael 0.2.0'
+          base=HEAD
+          if [[ $GITHUB_EVENT_NAME == pull_request ]]; then
+            base=$(git merge-base "$PR_BASE_SHA" HEAD)
+          fi
+          "$dir/ael" check --no-daemon --strict --yes --base "$base"
+          if [[ $GITHUB_EVENT_NAME == pull_request ]]; then
+            if git cat-file -e "$base:.ael/kcl.mod"; then
+              "$dir/ael" diff --no-daemon --fail-on-breaking \
+                --base "$base" HEAD >> "$GITHUB_STEP_SUMMARY"
+            else
+              echo 'AEL bootstrap: review .ael/ and all bound verifiers.' \
+                >> "$GITHUB_STEP_SUMMARY"
+            fi
+          fi
       - uses: oven-sh/setup-bun@v1
         with:
           bun-version: 1.3.14
