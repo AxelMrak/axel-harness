@@ -177,6 +177,18 @@ The 14-skill manifest and extension entrypoint were previously approved. This do
 
 The native-todo CAS limitation remains an accepted follow-up risk: direct concurrent mutations outside Orquesta's adapter may race. It is not a claim of race-freedom and does not authorize native-permission changes.
 
+## 9. F3.1 — On-Demand Discovery Within One Continuous Run
+
+Pi 1.8.0 supports `before_agent_start` task-local prompt metadata but does not expose a supported per-turn hook for phase-aware prompt mutation. F3.1 therefore does not change prompt sections, system prompts, or Pi internals. The existing `orquesta` tool accepts `action: "discover-skills"` with a concise `query` and an optional `taskId`; when task state is available, its track, kind, intent, and phase inform retrieval, while workspace identity is always checked. No separate tool is registered.
+
+The operation reuses F2 BM25 ranking and Orquesta task state. It uses the current task's track, kind, intent, and phase as retrieval context, validates workspace ownership, and rechecks the live skill identity, canonical path, invocation metadata, and the current root-turn authorization manifest. It returns at most three name/description/path references per call and five unique references per task; full skill bodies are never returned. Discovery abstains unless Pi's native `read` tool is callable. Explicit Pi `disable-model-invocation: true` skills remain ineligible. The Lead may read an eligible reference through Pi's native `read` tool; this is on-demand file reading, not a claim that Pi registered a new `/skill:name` command.
+
+Successful native reads and previously returned skill identities are tracked in bounded, in-memory session/workspace/task ledgers so discovery abstains instead of repeating recommendations or suggesting already-read files. Queries are limited to 512 characters; weak matches, ambiguity, or missing authorization abstain. Task state adds ranking context when a valid taskId is supplied; a taskless query uses the explicit query and validated workspace only. The operation is optional: phase transitions already return the current Orquesta state (including phase/track), and never trigger routing or a discovery call themselves. FAST tasks incur no F3.1 router work unless the Lead explicitly requests discovery.
+
+**Verification:** Pi 1.8.0 synthetic-provider integration completed discovery, native `read`, and a final response in one continuous agent run (three normal provider requests; no auxiliary model calls or external credentials). The deterministic F2 baseline remained 5/5, including FAST; a new FAST phase-transition check confirmed zero additional discovery-router calls. Node and Bun unit suites passed 97/97, Pi lifecycle passed 3/3, typecheck was clean, and runtime smoke passed 15/15. This validates the bounded integration path, not a general skill-quality claim.
+
+**Native semantics boundary:** F3.1 returns authorized references and relies on Pi's ordinary reader; Pi's `/skill:name` expansion still applies only to skills loaded by Pi's resource loader. F3.1 does not add those library-only skills to the native command catalog, bypass explicit manual-only frontmatter, or inject prompt content.
+
 **Not requested:**
 
 - F4 initiation
