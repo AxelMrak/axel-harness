@@ -1,12 +1,41 @@
 # F6 deterministic architecture pilot
 
-**Recommendation:** adopt the pinned AEL CLI and repository CI check as a bounded architecture pilot. Do not install a Pi extension, add static prompt instructions, or change runtime settings. Start from the F5 publication (`8cd37c2`, PR #9); keep native Pi 1.8.0 compaction, MemCtx disabled, Hermes experimental, and PR #7 out of this branch.
+**Approved scope:** adopt the pinned AEL 0.2.0 CLI and repository CI check only. Do not install a Pi extension, add static prompt instructions, or change runtime settings. Start from the F5 publication (`8cd37c2`, PR #9); keep native Pi 1.8.0 compaction, MemCtx disabled, Hermes experimental, and PR #7 out of this branch.
 
 ## Scope and workflow
 
 AEL 0.2.0 owns the F2 skills, pure Orquesta state/policy, skill authorization, Pi adapters, and CLI composition files. F2 discovers metadata without authority; the approved [Orquesta design](superpowers/specs/2026-12-13-orquesta-core-design.md) makes core state and policy independent of skill discovery and Pi. Thus retrieval cannot import authorization or orchestration, core cannot import discovery or Pi, and authorization cannot depend on the host adapter that calls it. Adapters are the place to combine these dependencies, not a second permission layer. The KCL spec does not repeat TypeScript types or model every symbol.
 
 The [AEL v0.2.0 release](https://github.com/0xff-ai/ael/releases/tag/v0.2.0) is pinned in CI by version and Linux archive SHA-256. For local use, download that release's archive for your platform and `SHA256SUMS`, verify the archive, and extract only `ael` under ignored `reports/f6/ael/`. The pilot used the published macOS archive, verified its checksum and `ael --version`, and consulted the installed `ael doc overview workflow languages Component impl.Bind Invariant Decision kcl.mod arch/forbidden-dep`. For setup, `ael setup` would install discovered harness skills by default; this pilot used only `ael init --no-daemon`, with no skill or hook installation. The upstream [examples repository](https://github.com/0xff-ai/ael-examples/tree/main/preact) supplied the inspectable Preact example; [Workbench](https://ael.sh/w/preact) was not needed.
+
+To reproduce the local install from the repository root (requires `gh`, `shasum`, and `tar`):
+
+```sh
+set -eu
+case "$(uname -s)" in
+  Darwin) platform=apple-darwin ;;
+  Linux) platform=unknown-linux-gnu ;;
+  *) echo 'Unsupported OS' >&2; exit 1 ;;
+esac
+case "$(uname -m)" in
+  arm64|aarch64) arch=aarch64 ;;
+  x86_64) arch=x86_64 ;;
+  *) echo 'Unsupported architecture' >&2; exit 1 ;;
+esac
+archive="ael-$arch-$platform.tar.gz"
+mkdir -p reports/f6
+install_dir=$(mktemp -d "$PWD/reports/f6/ael.XXXXXX")
+gh release download v0.2.0 -R 0xff-ai/ael -p "$archive" -p SHA256SUMS -D "$install_dir"
+(
+  cd "$install_dir"
+  expected=$(awk -v asset="./$archive" '$2 == asset {print $1}' SHA256SUMS)
+  actual=$(shasum -a 256 "$archive" | awk '{print $1}')
+  test -n "$expected" && test "$actual" = "$expected" || exit 1
+  tar -xzf "$archive" ael
+  test "$(./ael --version)" = 'ael 0.2.0'
+)
+export PATH="$install_dir:$PATH"
+```
 
 Before a relevant edit, run `ael contract --no-daemon src/orquesta/state.ts` (substitute the actual file). After edits run `ael check --strict --no-daemon` and the tests appropriate to the change. Do not fetch contracts or rerun the whole repository after every trivial edit. For an active Orquesta task, record an actual observed successful check at the current revision as evidence; the observation alone does not satisfy a criterion. `ael lock --no-daemon` updates integrity baselines only for explicitly authorized contract revisions, not to resolve ordinary implementation failures.
 
@@ -26,7 +55,7 @@ Each negative ran independently in a disposable Git repository: strict compliant
 
 Strict check: eight entities, 101/101 public symbols in the indexed scope covered by ownership or anchors, and six resolved verifier files. On the local macOS disposable fixture, median wall time over five invocations was **54 ms** for strict check and **39 ms** for scoped contract retrieval; the latter printed **1,155 bytes**. The KCL spec is **3,349 bytes**, manifest **191 bytes**, and lock **1,394 bytes**. These are local process measurements, not model tokens or hosted-runner timings. CLI use incurs one explicit subprocess per invocation; no daemon, lifecycle subprocess, or auxiliary model call is introduced by the proposed integration.
 
-Local regression checks passed: 97 unit tests, three real Pi lifecycle/discovery tests, one synthetic provider-fallback test, and TypeScript typecheck. The optional F2 development ranking comparison did not complete: its external `search.sh` requires `HOME`, which the comparison subprocess does not provide. No ranking or evaluator code changed in this pilot.
+Local regression checks passed: 97 unit tests, three real Pi lifecycle/discovery tests, one synthetic provider-fallback test, and TypeScript typecheck. The optional F2 development ranking comparison did not complete: its external `search.sh` requires `HOME`, which the comparison subprocess does not provide. This is an evaluation limitation, not an observed F6 regression: no ranking or evaluator code changed in this pilot.
 
 ## Existing instructions and enforcement
 
@@ -42,7 +71,7 @@ Local regression checks passed: 97 unit tests, three real Pi lifecycle/discovery
 
 ## Trust and deployment boundary
 
-CI uses the pull request target's merge base, fails if it cannot resolve that base, checks with `--strict --yes`, and reports AEL diffs with `--fail-on-breaking` after bootstrap. `--yes` lets CI evaluate a proposed spec; it does not authorize it. The first PR has no AEL baseline, so the complete spec and verifier bindings need human review. Review later changes to `.ael/`, bound verifier files, and `.github/` as contract changes, including re-locks and waivers; AEL's diff treats some changes as review-required, not breaking. Require explicit approval for them. Consider required checks and code-owner review for those paths in a separate approval; no remote branch protection was changed. PR-controlled CI can itself be changed, so review of the workflow is essential.
+CI uses the pull request target's merge base, fails if it cannot resolve that base, checks with `--strict --yes`, and reports AEL diffs with `--fail-on-breaking` after bootstrap. `--yes` lets CI evaluate a proposed spec; it does not authorize it. The first PR has no AEL baseline, so the complete spec and verifier bindings need human review. Review later changes to `.ael/`, bound verifier files, and `.github/` as contract changes, including re-locks and waivers; AEL's diff treats some changes as review-required, not breaking. Obtain explicit operator approval before weakening a contract, granting a waiver, or re-locking a bound verifier. A passing CI check is not that approval. Consider required checks and code-owner review for those paths in a separate approval; no remote branch protection was changed. PR-controlled CI can itself be changed, so review of the workflow is essential.
 
 Local acceptance or shell access can bypass local checks. AEL checks supported imports and locked signatures, not arbitrary runtime dependency injection or a signature-preserving implementation change. Verifier bindings resolve and hash files; **they neither run tests nor prove prose**. Existing CI runs the tests independently. Native task and subagent controls are unchanged.
 
