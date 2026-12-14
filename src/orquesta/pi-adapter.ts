@@ -1,4 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
+import { realpathSync } from "node:fs";
+import { isAbsolute } from "node:path";
 import {
   changeTrack,
   createTaskState,
@@ -48,6 +50,8 @@ export interface OrquestaToolContext {
   sessionKey: string;
   workspaceId: string;
   currentRevision: RevisionBinding;
+  /** True only when Pi exposes the native reader in this tool call's callable tool set. */
+  nativeReaderAvailable?: boolean;
   /** Provenance only; the host supplies this after separately recognizing explicit user authorization. */
   authorization?: UserAuthorizationRef;
   /** Usually delegates to ExtensionToolContext.executeTool("todo", command). */
@@ -56,6 +60,7 @@ export interface OrquestaToolContext {
 
 export type OrquestaToolAction =
   | { action: "initialize"; taskId: number; track: WorkflowTrack; kind: TaskKind; intent: TaskIntent; criteria: AcceptanceCriterion[] }
+  | { action: "discover-skills"; taskId?: number; query: string }
   | { action: "read"; taskId: number }
   | { action: "list-observed" }
   | { action: "change-track"; taskId: number; expectedRevision: number; track: WorkflowTrack; reasonCode: TrackChangeReasonCode }
@@ -69,6 +74,7 @@ export interface PiToolResultEvent {
   toolCallId: string;
   toolName: string;
   isError: boolean;
+  input?: Record<string, unknown>;
   parentToolCallId?: string;
 }
 
@@ -86,6 +92,12 @@ export interface OrquestaAdapterResult {
   nativeStatus?: NativeTodoStatus;
   nativeOutcome?: WorkflowOutcome;
   observed?: ObservedEvidenceSource[];
+  skillDiscovery?: {
+    decision: "recommend" | "abstain";
+    reason: string;
+    remainingSkills?: number;
+    recommendations: Array<{ id: string; name: string; description: string; path: string; matchedTerms: string[] }>;
+  };
 }
 
 export interface PiToolResultApi {
@@ -256,14 +268,107 @@ function sameRevision(left: RevisionBinding, right: RevisionBinding): boolean {
   return left.code === right.code && left.environment === right.environment;
 }
 
-export function createOrquestaAdapter(): OrquestaAdapter {
+export interface OrquestaSkillDiscoveryOptions {
+  router: Pick<SkillRouter, "recommend" | "resolve">;
+  getAuthorizationManifest: () => SkillAuthorizationManifest | undefined;
+}
+
+interface DiscoveryLedger {
+  calls: number;
+  skillIds: Set<string>;
+}
+
+const MAX_DISCOVERY_QUERY_CHARS = 512;
+const MAX_DISCOVERY_CALLS = 5;
+const MAX_DISCOVERY_SKILLS = 5;
+const MAX_DISCOVERY_RESULTS = 3;
+const MAX_DISCOVERY_LEDGER_ENTRIES = 128;
+const MAX_READ_PATHS_PER_WORKSPACE = 256;
+
+function modelInvocableSkill(
+  router: OrquestaSkillDiscoveryOptions["router"],
+  recommendation: SkillRecommendation,
+): SkillMetadata | undefined {
+  const candidate = recommendation.skill;
+  const discovered = candidate.nativeInvocation === "enabled";
+  const hostResolvable = candidate.nativeInvocation === "not-discovered";
+  if (
+    recommendation.duplicateName ||
+    recommendation.invocationRestriction !== candidate.invocationRestriction ||
+    candidate.source !== "canonical-library" ||
+    candidate.disableModelInvocation ||
+    (!discovered && !hostResolvable) ||
+    candidate.invocationRestriction !== (discovered ? "none" : "manual-only") ||
+    candidate.name.length === 0 || candidate.name.length > 128 ||
+    candidate.description.length === 0 || candidate.description.length > 1_024 ||
+    candidate.canonicalPath.length === 0 || candidate.canonicalPath.length > 4_096 ||
+    !isAbsolute(candidate.canonicalPath)
+  ) return undefined;
+
+  const resolution = router.resolve(candidate.id);
+  const skill = resolution.skill;
+  if (
+    resolution.status !== (discovered ? "resolved" : "manual-only") ||
+    resolution.invocationRestriction !== candidate.invocationRestriction ||
+    !skill || skill.id !== candidate.id || skill.name !== candidate.name ||
+    skill.source !== "canonical-library" || skill.disableModelInvocation ||
+    skill.nativeInvocation !== candidate.nativeInvocation ||
+    skill.invocationRestriction !== candidate.invocationRestriction ||
+    resolution.canonicalPath !== candidate.canonicalPath
+  ) return undefined;
+
+  try {
+    return realpathSync(candidate.canonicalPath) === candidate.canonicalPath ? skill : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function authorizationContext(state: OrquestaTaskState | undefined, context: OrquestaToolContext) {
+  return {
+    workspaceId: context.workspaceId,
+    revision: context.currentRevision.code,
+    ...(state ? { track: state.track, phase: state.phase } : {}),
+  };
+}
+
+export function createOrquestaAdapter(discovery?: OrquestaSkillDiscoveryOptions): OrquestaAdapter {
   const observations = new ObservationRegistry();
   const writes = new TaskWriteQueue();
+  const discoveryLedgers = new Map<string, DiscoveryLedger>();
+  const readPaths = new Map<string, Set<string>>();
+
+  const rememberReadPath = (sessionKey: string, workspaceId: string, path: string): void => {
+    try {
+      if (!isAbsolute(path) || path.length > 4_096) return;
+      const canonicalPath = realpathSync(path);
+      const key = JSON.stringify([sessionKey, workspaceId]);
+      const paths = readPaths.get(key) ?? new Set<string>();
+      paths.delete(canonicalPath);
+      paths.add(canonicalPath);
+      if (paths.size > MAX_READ_PATHS_PER_WORKSPACE) {
+        const oldestPath = paths.values().next().value;
+        if (oldestPath !== undefined) paths.delete(oldestPath);
+      }
+      readPaths.set(key, paths);
+      if (readPaths.size > MAX_DISCOVERY_LEDGER_ENTRIES) {
+        const oldestWorkspace = readPaths.keys().next().value;
+        if (oldestWorkspace !== undefined) readPaths.delete(oldestWorkspace);
+      }
+    } catch {
+      // Unresolvable reader paths cannot identify a discovered skill.
+    }
+  };
 
   return {
     observeToolResult(sessionKey, event, revision, workspaceId) {
       if (!event || typeof event.toolCallId !== "string" || typeof event.toolName !== "string" || typeof event.isError !== "boolean") {
         throw new Error("tool result observation is malformed");
+      }
+      requireSessionKey(sessionKey);
+      requireWorkspaceId(workspaceId);
+      if (event.toolName === "read" && !event.isError && typeof event.input?.path === "string") {
+        rememberReadPath(sessionKey, workspaceId, event.input.path);
       }
       return observations.add(sessionKey, {
         sourceRef: "",
@@ -291,6 +396,84 @@ export function createOrquestaAdapter(): OrquestaAdapter {
     async handle(context, action) {
       requireSessionKey(context.sessionKey);
       if (action.action === "list-observed") return { observed: observations.list(context.sessionKey, context.workspaceId) };
+
+      if (action.action === "discover-skills") {
+        requireWorkspaceId(context.workspaceId);
+        const query = typeof action.query === "string" ? action.query.trim() : "";
+        if (!discovery || query.length === 0 || query.length > MAX_DISCOVERY_QUERY_CHARS || context.nativeReaderAvailable !== true) {
+          return { skillDiscovery: { decision: "abstain", reason: "skill discovery is unavailable, the query is invalid, or Pi's native reader is unavailable", recommendations: [] } };
+        }
+        let state: OrquestaTaskState | undefined;
+        if (action.taskId !== undefined) {
+          if (!Number.isSafeInteger(action.taskId) || action.taskId < 1) {
+            return { skillDiscovery: { decision: "abstain", reason: "taskId is invalid", recommendations: [] } };
+          }
+          const task = await getTask(context, action.taskId);
+          state = readState(task);
+          if (state) assertTaskStateScope(task, state, context.workspaceId);
+        }
+
+        const ledgerKey = JSON.stringify([context.sessionKey, context.workspaceId, action.taskId ?? null]);
+        let ledger = discoveryLedgers.get(ledgerKey);
+        if (!ledger) {
+          ledger = { calls: 0, skillIds: new Set() };
+          discoveryLedgers.set(ledgerKey, ledger);
+          if (discoveryLedgers.size > MAX_DISCOVERY_LEDGER_ENTRIES) {
+            const oldest = discoveryLedgers.keys().next().value;
+            if (oldest !== undefined) discoveryLedgers.delete(oldest);
+          }
+        }
+        if (ledger.calls >= MAX_DISCOVERY_CALLS || ledger.skillIds.size >= MAX_DISCOVERY_SKILLS) {
+          return { skillDiscovery: { decision: "abstain", reason: "skill discovery budget is exhausted", recommendations: [] } };
+        }
+        ledger.calls += 1;
+
+        const result = discovery.router.recommend(query, {
+          ...(state ? { stack: [state.track, state.kind, state.intent], phase: state.phase } : {}),
+          limit: 5,
+        });
+        if (result.decision !== "recommend") {
+          return { skillDiscovery: { decision: "abstain", reason: result.reason, recommendations: [] } };
+        }
+
+        const manifest = discovery.getAuthorizationManifest();
+        const readKey = JSON.stringify([context.sessionKey, context.workspaceId]);
+        const previouslyRead = readPaths.get(readKey) ?? new Set<string>();
+        const remaining = Math.min(MAX_DISCOVERY_RESULTS, MAX_DISCOVERY_SKILLS - ledger.skillIds.size);
+        const recommendations: Array<{ id: string; name: string; description: string; path: string; matchedTerms: string[] }> = [];
+        for (const candidate of result.candidates) {
+          if (recommendations.length >= remaining) break;
+          const skill = modelInvocableSkill(discovery.router, candidate);
+          if (!skill || ledger.skillIds.has(skill.id) || previouslyRead.has(skill.canonicalPath)) continue;
+          const authorization = evaluateAuthorization(
+            manifest,
+            skill.id,
+            skill.name,
+            skill.canonicalPath,
+            "root-turn",
+            skill,
+            authorizationContext(state, context),
+          );
+          if (!authorization.authorized) continue;
+          ledger.skillIds.add(skill.id);
+          recommendations.push({
+            id: skill.id,
+            name: skill.name,
+            description: skill.description,
+            path: skill.canonicalPath,
+            matchedTerms: [...candidate.matchedTerms].slice(0, 16),
+          });
+        }
+        return {
+          skillDiscovery: {
+            decision: recommendations.length > 0 ? "recommend" : "abstain",
+            reason: recommendations.length > 0 ? result.reason : "no new relevant skill is authorized for root-turn discovery",
+            remainingSkills: Math.max(0, MAX_DISCOVERY_SKILLS - ledger.skillIds.size),
+            recommendations,
+          },
+        };
+      }
+
       const taskId = action.taskId;
       if (!Number.isSafeInteger(taskId) || taskId < 1) throw new Error("taskId must be a positive integer");
 
@@ -434,7 +617,7 @@ export function createOrquestaToolDefinition<TSchema extends object>(
   return {
     name: "orquesta",
     label: "Orquesta",
-    description: "Manage Orquesta workflow metadata on existing native todo tasks. Evidence results are caller assessments; observed successful calls alone do not prove acceptance criteria. This tool does not create, delete, or change native task status.",
+    description: "Manage Orquesta workflow metadata on existing native todo tasks, or request a bounded list of authorized skill references for the current task. Skill discovery never returns skill bodies. Evidence results are caller assessments; observed successful calls alone do not prove acceptance criteria. This tool does not create, delete, or change native task status.",
     parameters,
     async execute(
       _toolCallId: string,
