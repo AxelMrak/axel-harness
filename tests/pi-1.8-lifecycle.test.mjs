@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -26,8 +26,8 @@ function writeSkill(root, name, description, extra = "") {
 async function makeFixture(t) {
   const library = mkdtempSync(join(tmpdir(), "pi18-orquesta-library-"));
   const untrusted = mkdtempSync(join(tmpdir(), "pi18-orquesta-untrusted-"));
-  writeSkill(library, "accessible-form", "Accessible forms, labels, keyboard navigation, and validation messages");
-  writeSkill(library, "data-migration", "Relational database migrations, schema changes, data backfills, and rollback verification");
+  const accessibleForm = writeSkill(library, "accessible-form", "Accessible forms, labels, keyboard navigation, and validation messages");
+  const dataMigration = writeSkill(library, "data-migration", "Relational database migrations, schema changes, data backfills, and rollback verification");
   writeSkill(library, "manual-only-guide", "Manual-only guide for risk-sensitive security workflows", "disable-model-invocation: true\n");
   const excludedFile = writeSkill(library, "excluded-guide", "Excluded guide for privileged account recovery");
   writeSkill(untrusted, "untrusted-secret", "Untrusted-only cryptographic account recovery secret");
@@ -43,7 +43,7 @@ async function makeFixture(t) {
     rmSync(library, { recursive: true, force: true });
     rmSync(untrusted, { recursive: true, force: true });
   });
-  return { router, library };
+  return { router, library, accessibleForm, dataMigration };
 }
 
 function promptSkill(name, filePath, disableModelInvocation = false) {
@@ -77,10 +77,23 @@ function makeExtension(path, register) {
   return { extension, api };
 }
 
-function bindRootHook(router) {
+function bindRootHook(router, manifestEntries) {
   assert.equal(typeof adapterModule?.registerPiRootSkillActivationHook, "function", "root-turn hook export is available");
   return makeExtension("orquesta-root-skill-hook", (piApi) => {
-    adapterModule.registerPiRootSkillActivationHook(piApi, router);
+    adapterModule.registerPiRootSkillActivationHook(piApi, router, () => manifestEntries ? {
+      version: 1,
+      entries: manifestEntries.map((entry) => ({
+        ...entry,
+        scopes: ["root-turn"],
+        source: "canonical-library",
+        nativeInvocation: entry.nativeInvocation ?? "enabled",
+        invocationRestriction: entry.invocationRestriction ?? "none",
+        description: entry.description ?? "Test skill",
+        version: 1,
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      })),
+    } : undefined);
   });
 }
 
@@ -143,7 +156,7 @@ async function runPrompt(runner, prompt, options) {
 }
 
 test("Pi 1.8.0 composes task-local skill metadata per run and preserves native prompt sections", async (t) => {
-  const { router } = await makeFixture(t);
+  const { router, accessibleForm, dataMigration } = await makeFixture(t);
   const before = makeExtension("before-extension", (api) => api.on("before_agent_start", (event) => {
     event.systemPromptOptions.skills = [
       ...event.systemPromptOptions.skills,
@@ -151,7 +164,7 @@ test("Pi 1.8.0 composes task-local skill metadata per run and preserves native p
     ];
     event.systemPromptOptions.sections.before = "Added by the earlier extension.";
   }));
-  const root = bindRootHook(router);
+  const root = bindRootHook(router, [{ id: "canonical-library:accessible-form/SKILL.md", name: "accessible-form", canonicalPath: realpathSync(accessibleForm) }, { id: "canonical-library:data-migration/SKILL.md", name: "data-migration", canonicalPath: realpathSync(dataMigration) }]);
   const afterSeen = [];
   const after = makeExtension("after-extension", (api) => api.on("before_agent_start", (event) => {
     afterSeen.push(event.systemPromptOptions.skills.map((skill) => skill.name));
@@ -202,19 +215,19 @@ test("Pi 1.8.0 composes task-local skill metadata per run and preserves native p
 });
 
 test("Pi runner failures, cancellation, branch separation, and duplicate contributions do not leak selections", async (t) => {
-  const { router } = await makeFixture(t);
+  const { router, accessibleForm } = await makeFixture(t);
   const targetPath = "/synthetic/extensions/duplicate/accessible-form/SKILL.md";
   const duplicate = makeExtension("duplicate-extension", (api) => api.on("before_agent_start", (event) => {
     if (!event.prompt.toLowerCase().includes("accessible form")) return;
     event.systemPromptOptions.skills = [...event.systemPromptOptions.skills, promptSkill("accessible-form", targetPath)];
   }));
-  const duplicateRoot = bindRootHook(router);
+  const duplicateRoot = bindRootHook(router, [{ id: "canonical-library:accessible-form/SKILL.md", name: "accessible-form", canonicalPath: realpathSync(accessibleForm) }]);
   const duplicateRunner = makeRunner([duplicate.extension, duplicateRoot.extension]).runner;
   const base = baseOptions();
   const duplicateResult = await runPrompt(duplicateRunner, "Build an accessible form with keyboard navigation and validation messages", base);
   assert.equal(duplicateResult.result.systemPromptOptions.skills.filter((skill) => skill.name === "accessible-form").length, 1);
 
-  const cancellationRoot = bindRootHook(router);
+  const cancellationRoot = bindRootHook(router, [{ id: "canonical-library:accessible-form/SKILL.md", name: "accessible-form", canonicalPath: realpathSync(accessibleForm) }]);
   const abortController = new AbortController();
   let activeSignal = abortController.signal;
   const cancellationRunner = makeRunner([cancellationRoot.extension], () => activeSignal).runner;
@@ -225,7 +238,7 @@ test("Pi runner failures, cancellation, branch separation, and duplicate contrib
   const resumed = await runPrompt(cancellationRunner, "Build an accessible form with keyboard navigation and validation messages", base);
   assert.equal(resumed.result.systemPromptOptions.skills.filter((skill) => skill.name === "accessible-form").length, 1, "a later live run receives its own selection");
 
-  const policyRoot = bindRootHook(router);
+  const policyRoot = bindRootHook(router, []);
   const policyRunner = makeRunner([policyRoot.extension]).runner;
   const manual = await runPrompt(policyRunner, "Use the manual-only guide for risk-sensitive security workflows", base);
   const excluded = await runPrompt(policyRunner, "Use excluded-guide for privileged account recovery", base);
@@ -234,13 +247,13 @@ test("Pi runner failures, cancellation, branch separation, and duplicate contrib
   assert.ok(!excluded.result.systemPromptOptions.skills.some((skill) => skill.name === "excluded-guide"));
   assert.ok(!untrusted.result.systemPromptOptions.skills.some((skill) => skill.name === "untrusted-secret"));
 
-  const branch = bindRootHook(router);
+  const branch = bindRootHook(router, []);
   const branchRunner = makeRunner([branch.extension]).runner;
   const branchOptions = { ...baseOptions(), skills: [] };
   const branchNoSkill = await runPrompt(branchRunner, "Explain what a git rebase changes", branchOptions);
   assert.deepEqual(branchNoSkill.result.systemPromptOptions.skills, [], "a separate branch runner receives no selection from another runner");
 
-  const failureRoot = bindRootHook(router);
+  const failureRoot = bindRootHook(router, [{ id: "canonical-library:accessible-form/SKILL.md", name: "accessible-form", canonicalPath: realpathSync(accessibleForm) }]);
   const failure = makeExtension("failing-extension", (api) => api.on("before_agent_start", () => {
     throw new Error("synthetic later-extension failure");
   }));
