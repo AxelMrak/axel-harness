@@ -1,6 +1,6 @@
 # axel-harness
 
-A small Pi harness prototype. F2's offline skill catalog/router and the Orquesta core are implemented. F3 production wiring is now locally verified: the installed extension starts/stops catalog watching, registers the state/evidence adapters, requires CC Safety Net for child launches, and supplies an effective child-policy resolver. Publication remains gated on clean-checkout verification, GitHub CI, and final PR review.
+A small Pi harness prototype. F2's offline skill catalog/router and the Orquesta core are implemented. F3 production wiring is now locally verified: the installed extension starts/stops catalog watching, registers the state/evidence adapters, requires CC Safety Net for child launches, and supplies an effective child-policy resolver. Clean-checkout verification passed; publication remains gated on GitHub CI and final PR review.
 
 ## Baseline
 

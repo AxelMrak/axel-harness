@@ -127,9 +127,10 @@ None to `~/.pi/agent/settings.json`, symlinks, frontmatter, or global loadout. T
 | Runtime smoke | `node --experimental-strip-types tests/runtime-smoke-test.ts` | 15/15; offline |
 | Bounded authenticated model evaluation | `openai-codex/gpt-6-luna` | 4/4 classification/evidence cases; not a general quality claim |
 | Controlled child integration | Pi 1.8.0 reviewer child, fresh/read-only | Authorized skill injected; required Safety Net and native `read` preflight passed; no edits or commands |
+| Clean-checkout hybrid verification | Detached worktree from committed branch | Bun 93/93; Node 93/93; Pi lifecycle 2/2; provider fallback 1/1; typecheck clean |
 | Production Pi startup | `pi --help` | Orquesta extension auto-loaded and catalog baseline logged; separate controlled session exercised child launch |
 
-## 6. Consolidated F3 Decision — Not Production-Ready
+## 6. Consolidated F3 Decision — Implementation Verified; Publication Pending
 
 ### Catalog watcher failure (#93)
 
@@ -153,7 +154,7 @@ A bounded four-case model-backed classification/evidence check passed 4/4 on the
 
 **External-change boundary:** the installed extension is outside the repository and was changed under the explicit authorization in this request. No global settings, manifest, native permission, skill frontmatter, or symlink was changed.
 
-**Decision:** F3 implementation gates are locally verified; F4 is not started. The workflow now provisions Pi 1.8.0 and `pi-model-fallback` from the committed `ci/pi-runtime` lockfile and exports their package roots dynamically. The equivalent local install and both integration suites passed. Clean-checkout verification and GitHub CI status remain pending; no PR has been opened or merged.
+**Decision:** F3 implementation gates are verified locally and from a clean checkout; F4 is not started. The workflow provisions official Pi 1.8.0 and `pi-model-fallback` 0.6.2 from the committed `ci/pi-runtime` lockfile and exports their package roots dynamically. GitHub CI status remains pending until the implementation PR runs; no PR has been opened or merged.
 
 ## 7. What Is NOT Changing
 
@@ -171,9 +172,8 @@ The 14-skill manifest and extension entrypoint were previously approved. This do
 
 **Before publication:**
 
-1. Verify the checked-in workflow from a clean checkout using only its locked runtime packages and no credentials or live model requests.
-2. Open the implementation PR to `dev` after the clean-checkout gates pass, then wait for GitHub CI before merging.
-3. Do not open the `dev`-to-`main` phase PR until all F3 gates pass; do not start F4.
+1. Open the implementation PR to `dev` after clean-checkout verification; wait for GitHub CI before considering merge.
+2. Do not open the `dev`-to-`main` phase PR until all F3 gates pass; do not start F4.
 
 The native-todo CAS limitation remains an accepted follow-up risk: direct concurrent mutations outside Orquesta's adapter may race. It is not a claim of race-freedom and does not authorize native-permission changes.
 
