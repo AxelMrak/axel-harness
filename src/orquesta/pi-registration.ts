@@ -16,7 +16,7 @@ import type { PiToolCallApi } from "./pi-adapter.ts";
 export interface OrquestaRegistrationOptions {
   router: Pick<SkillRouter, "recommend" | "resolve">;
   getAuthorizationManifest: () => SkillAuthorizationManifest | undefined;
-  resolveAgentPolicy?: (agentName: string, skill: SkillMetadata) => PiSubagentSkillAgentPolicy | undefined;
+  resolveAgentPolicy?: (agentName: string, skill: SkillMetadata, input: Record<string, unknown>, context: unknown) => PiSubagentSkillAgentPolicy | undefined | Promise<PiSubagentSkillAgentPolicy | undefined>;
   context?: { workspaceId?: string; revision?: string; track?: string; phase?: string };
 }
 

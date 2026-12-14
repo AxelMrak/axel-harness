@@ -79,7 +79,7 @@ function makePolicy(overrides: Partial<PiSubagentSkillAgentPolicy> = {}): PiSuba
 
 function installObserver(
   router: Pick<SkillRouter, "recommend" | "resolve"> = makeRouter(),
-  resolvePolicy: (agentName: string, skill: SkillMetadata) => PiSubagentSkillAgentPolicy | undefined = () => makePolicy(),
+  resolvePolicy: (agentName: string, skill: SkillMetadata, input: Record<string, unknown>, context: unknown) => PiSubagentSkillAgentPolicy | undefined | Promise<PiSubagentSkillAgentPolicy | undefined> = () => makePolicy(),
   manifest = {
     version: 1,
     entries: [
@@ -99,7 +99,7 @@ function installObserver(
     ],
   } as unknown as SkillAuthorizationManifest,
 ) {
-  let handler: ((event: PiToolCallEvent) => void | Promise<void>) | undefined;
+  let handler: ((event: PiToolCallEvent, context: unknown) => void | Promise<void>) | undefined;
   const pi = {
     on(event: "tool_call", callback: (event: PiToolCallEvent) => void | Promise<void>) {
       assert.equal(event, "tool_call");
@@ -110,9 +110,9 @@ function installObserver(
   const dispose = registerPiSubagentSkillOverrideHook(pi, router, resolvePolicy, () => manifest);
   return {
     dispose,
-    invoke: async (event: PiToolCallEvent) => {
+    invoke: async (event: PiToolCallEvent, context?: unknown) => {
       assert.ok(handler, "observer is registered");
-      await handler(event);
+      await handler(event, context);
     },
   };
 }
@@ -133,6 +133,49 @@ test("opt-in observer attaches one resolved skill to an existing fresh child cal
 
   assert.deepEqual(call.input.options, {
     toolBudget: { hard: 4 },
+    context: "fresh",
+    skill: [skill.name],
+  });
+  observer.dispose();
+});
+
+test("observer can inject an explicitly authorized library-only skill after host path attestation", async () => {
+  const libraryOnly = { ...skill, nativeInvocation: "not-discovered" as const, invocationRestriction: "manual-only" as const };
+  const candidate = recommendation({ skill: libraryOnly, invocationRestriction: "manual-only" });
+  const router = makeRouter({ candidate, resolution: {
+    status: "manual-only",
+    skill: libraryOnly,
+    canonicalPath: libraryOnly.canonicalPath,
+    invocationRestriction: "manual-only",
+    activationStatus: "not-activated",
+    reason: "resolved from the child agent skill path",
+  } });
+  const observer = installObserver(router);
+  const call = childCall();
+
+  await observer.invoke(call);
+
+  assert.deepEqual(call.input.options, { context: "fresh", skill: [libraryOnly.name] });
+  observer.dispose();
+});
+
+test("observer awaits effective host policy resolution with the original call and context", async () => {
+  const hostContext = { cwd: "/trusted/workspace", isProjectTrusted: true };
+  let received: { agentName: string; input: Record<string, unknown>; context: unknown } | undefined;
+  const observer = installObserver(makeRouter(), async (agentName, _skill, input, context) => {
+    await Promise.resolve();
+    received = { agentName, input, context };
+    return makePolicy();
+  });
+  const call = childCall({ options: { agentScope: "user" } });
+
+  await observer.invoke(call, hostContext);
+
+  assert.equal(received?.agentName, "worker");
+  assert.equal(received?.input, call.input);
+  assert.equal(received?.context, hostContext);
+  assert.deepEqual(call.input.options, {
+    agentScope: "user",
     context: "fresh",
     skill: [skill.name],
   });

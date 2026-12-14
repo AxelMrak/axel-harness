@@ -461,7 +461,7 @@ export interface PiToolCallEvent {
 }
 
 export interface PiToolCallApi {
-  on(event: "tool_call", handler: (event: PiToolCallEvent, context: unknown) => void): () => void;
+  on(event: "tool_call", handler: (event: PiToolCallEvent, context: unknown) => void | Promise<void>): () => void;
 }
 
 export interface PiSubagentSkillAgentPolicy {
@@ -505,9 +505,11 @@ function canAddSkillToOptions(options: Record<string, unknown>): boolean {
 }
 
 function isModelInvocableCandidate(selected: SkillRecommendation): boolean {
-  return !selected.duplicateName && selected.invocationRestriction === "none" &&
-    !selected.skill.disableModelInvocation && selected.skill.nativeInvocation === "enabled" &&
-    selected.skill.invocationRestriction === "none";
+  const skill = selected.skill;
+  const discovered = skill.nativeInvocation === "enabled" && skill.invocationRestriction === "none";
+  const hostResolvable = skill.nativeInvocation === "not-discovered" && skill.invocationRestriction === "manual-only";
+  return !selected.duplicateName && !skill.disableModelInvocation &&
+    selected.invocationRestriction === skill.invocationRestriction && (discovered || hostResolvable);
 }
 
 function resolvedModelInvocableSkill(
@@ -520,14 +522,15 @@ function resolvedModelInvocableSkill(
 
   const resolution = router.resolve(selected.skill.id);
   const skill = resolution.skill;
+  const expectedStatus = selected.skill.nativeInvocation === "enabled" ? "resolved" : "manual-only";
   if (
-    resolution.status !== "resolved" ||
-    resolution.invocationRestriction !== "none" ||
+    resolution.status !== expectedStatus ||
+    resolution.invocationRestriction !== selected.skill.invocationRestriction ||
     !skill ||
     skill.id !== selected.skill.id ||
     skill.disableModelInvocation ||
-    skill.nativeInvocation !== "enabled" ||
-    skill.invocationRestriction !== "none" ||
+    skill.nativeInvocation !== selected.skill.nativeInvocation ||
+    skill.invocationRestriction !== selected.skill.invocationRestriction ||
     !resolution.canonicalPath ||
     resolution.canonicalPath !== skill.canonicalPath
   ) return undefined;
@@ -537,10 +540,10 @@ function resolvedModelInvocableSkill(
 export function registerPiSubagentSkillOverrideHook(
   pi: PiToolCallApi,
   router: Pick<SkillRouter, "recommend" | "resolve">,
-  resolveAgentPolicy: (agentName: string, skill: SkillMetadata) => PiSubagentSkillAgentPolicy | undefined,
+  resolveAgentPolicy: (agentName: string, skill: SkillMetadata, input: Record<string, unknown>, context: unknown) => PiSubagentSkillAgentPolicy | undefined | Promise<PiSubagentSkillAgentPolicy | undefined>,
   getAuthorizationManifest: () => SkillAuthorizationManifest | undefined,
 ): () => void {
-  return pi.on("tool_call", (event) => {
+  return pi.on("tool_call", async (event, context) => {
     const planned = plannedSubagentCall(event);
     if (!planned) return;
     try {
@@ -559,7 +562,7 @@ export function registerPiSubagentSkillOverrideHook(
           )
         : { authorized: false, reason: "no authorization manifest configured" };
       if (!authorization.authorized) return;
-      const agentPolicy = resolveAgentPolicy(planned.agentName, skill);
+      const agentPolicy = await resolveAgentPolicy(planned.agentName, skill, planned.input, context);
       if (!agentPolicy || agentPolicy.inheritSkills || !agentPolicy.canResolveSkill) return;
       if (agentPolicy.effectiveContext !== "fresh") return;
 
