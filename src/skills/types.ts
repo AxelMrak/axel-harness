@@ -93,10 +93,19 @@ export interface CatalogOptions {
 
 export type CatalogListener = (changes: CatalogChangeSet) => void;
 
+export type CatalogDriftReport = {
+  newSkills: SkillMetadata[];
+  removedSkills: SkillMetadata[];
+  changedSkills: Array<{ before: SkillMetadata; after: SkillMetadata }>;
+  unauthorizedSkills: SkillMetadata[];
+  staleSkills: SkillMetadata[];
+};
+
 export interface SkillCatalog {
   snapshot(): CatalogSnapshot;
   refresh(): Promise<CatalogChangeSet>;
   refreshPath(filePath: string): Promise<CatalogChangeSet>;
+  reconcile(): CatalogDriftReport;
   subscribe(listener: CatalogListener): () => void;
   watch(): void;
   close(): void;
@@ -134,6 +143,7 @@ export interface SkillRouter {
   discoverDiagnostics(): CatalogDiagnostic[];
   recommend(query: string, context?: RetrievalContext): SkillRecommendationResult;
   resolve(skillId: string): SkillResolution;
+  reconcile(): CatalogDriftReport;
   refresh(): Promise<CatalogChangeSet>;
   refreshPath(filePath: string): Promise<CatalogChangeSet>;
   close(): void;
