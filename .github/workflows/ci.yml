@@ -33,6 +33,7 @@ jobs:
           const expected = [
             ["@earendil-works/pi-coding-agent", "1.8.0"],
             ["pi-model-fallback", "0.6.2"],
+            ["pi-hermes-memory", "0.13.0"],
           ];
           for (const [name, version] of expected) {
             const manifest = path.join(root, name, "package.json");
@@ -44,9 +45,14 @@ jobs:
           NODE
           pi="$node_modules/@earendil-works/pi-coding-agent"
           fallback_package="$node_modules/pi-model-fallback"
+          hermes_package="$node_modules/pi-hermes-memory"
+          memctx_package="$node_modules/pi-memctx"
           echo "PI_CODING_AGENT_PACKAGE=$pi" >> "$GITHUB_ENV"
           echo "PI_MODEL_FALLBACK_PACKAGE=$fallback_package" >> "$GITHUB_ENV"
+          echo "PI_HERMES_MEMORY_PACKAGE=$hermes_package" >> "$GITHUB_ENV"
+          echo "PI_MEMCTX_PACKAGE=$memctx_package" >> "$GITHUB_ENV"
       - run: npm ci
       - run: npm run typecheck
       - run: npm run test:pi18
       - run: npm run test:provider-fallback
+      - run: ./scripts/run-hardening-tests.sh
