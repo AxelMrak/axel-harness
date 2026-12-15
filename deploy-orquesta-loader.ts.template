@@ -1,0 +1,22 @@
+// Copy to ~/.pi/agent/extensions/orquesta.ts only after replacing both pins from CI.
+import { execFileSync } from "node:child_process";
+import { realpathSync } from "node:fs";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+
+const checkout = "__VERIFIED_CHECKOUT_PATH__";
+const revision = "__VERIFIED_COMMIT_SHA__";
+if (checkout.startsWith("__") || revision.startsWith("__") || !/^[0-9a-f]{40}$/u.test(revision)) {
+  throw new Error("Orquesta loader has no verified immutable checkout pin");
+}
+if (realpathSync(checkout) !== checkout) throw new Error("Orquesta checkout path does not match the pinned path");
+const head = execFileSync("git", ["rev-parse", "HEAD"], { cwd: checkout, encoding: "utf8" }).trim();
+const dirty = execFileSync("git", ["status", "--porcelain=v1", "--untracked-files=all"], { cwd: checkout, encoding: "utf8" });
+if (head !== revision || dirty.length !== 0) throw new Error("Orquesta checkout is not the pinned clean revision");
+const source = join(checkout, "src", "orquesta", "pi-host.ts");
+export default async function (pi: any) {
+  const { default: register } = await import(pathToFileURL(source).href);
+  const host = await register(pi);
+  console.info(`[orquesta] effective source SHA: ${revision}`);
+  return host;
+}
