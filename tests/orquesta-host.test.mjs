@@ -165,6 +165,8 @@ test("rendered pinned loader registers with Pi 1.8 and host discovers watched ca
     assert.equal((await waitForSkill(runner, "forms-a11y", files.ordinaryPrompt, true)).length, 1);
     rmSync(join(files.libraryRoot, "renamed"), { recursive: true });
     assert.deepEqual(await waitForSkill(runner, "forms-a11y", files.ordinaryPrompt, false), [], "host no longer resolves a removed skill");
+    await runner.emit({ type: "session_shutdown", reason: "quit" });
+    assert.equal(extension.handlers.get("before_agent_start")?.length ?? 0, 0, "Pi shutdown must release the host without a separate factory disposer");
     host.dispose();
   } finally {
     if (priorHome === undefined) delete process.env.HOME;

@@ -174,16 +174,14 @@ export async function registerOrquestaHost(pi: any, options: PiHostOptions = {})
     } catch (error) { logger.warn(`[orquesta] child safety-net registration failed; child skill activation disabled: ${message(error)}`); }
   });
   cleanup.push(stopLifecycle);
-  const stopShutdown = pi.on("session_shutdown", () => {
-    safetyRegistration?.dispose(); safetyRegistration = undefined; safetySession = undefined;
-  });
-  cleanup.push(stopShutdown, () => { safetyRegistration?.dispose(); safetyRegistration = undefined; });
-  let disposed = false;
-  return { dispose() {
-    if (disposed) return;
-    disposed = true;
-    for (const dispose of cleanup.splice(0).reverse()) dispose();
-  } };
+  // Pi 1.8 awaits the factory but does not retain its return value.
+  const dispose = () => {
+    for (const release of cleanup.splice(0).reverse()) {
+      try { release(); } catch (error) { logger.warn(`[orquesta] shutdown cleanup failed: ${message(error)}`); }
+    }
+  };
+  cleanup.push(pi.on("session_shutdown", dispose), () => { safetyRegistration?.dispose(); safetyRegistration = undefined; safetySession = undefined; });
+  return { dispose };
   } catch (error) {
     for (const dispose of cleanup.splice(0).reverse()) {
       try { dispose(); } catch (cleanupError) { logger.warn(`[orquesta] startup cleanup failed: ${message(cleanupError)}`); }
