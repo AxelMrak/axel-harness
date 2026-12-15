@@ -38,6 +38,8 @@ export type NativeTodoStatus = "pending" | "in_progress" | "completed" | "delete
 export interface NativeTodoTask {
   id: number;
   status: NativeTodoStatus;
+  subject?: string;
+  description?: string;
   metadata?: unknown;
 }
 
@@ -54,6 +56,8 @@ export interface OrquestaToolContext {
   nativeReaderAvailable?: boolean;
   /** Provenance only; the host supplies this after separately recognizing explicit user authorization. */
   authorization?: UserAuthorizationRef;
+  /** Host-only check for an explicit confirmation of this exact native task and initialization scope. */
+  validateAuthorization?: (task: NativeTodoTask, action: Extract<OrquestaToolAction, { action: "initialize" }>) => Promise<boolean>;
   /** Usually delegates to ExtensionToolContext.executeTool("todo", command). */
   executeTodo(command: NativeTodoCommand): Promise<unknown>;
 }
@@ -236,7 +240,14 @@ async function getTask(context: OrquestaToolContext, taskId: number): Promise<Na
   if (task.status !== "pending" && task.status !== "in_progress" && task.status !== "completed" && task.status !== "deleted") {
     throw new Error(`native todo task #${taskId} has an invalid status`);
   }
-  return { id: task.id as number, status: task.status, ...(task.metadata === undefined ? {} : { metadata: task.metadata }) };
+  const subject = [task.subject, task.title, task.content, task.text, task.task].find((value) => typeof value === "string");
+  return {
+    id: task.id as number,
+    status: task.status,
+    ...(typeof subject === "string" ? { subject } : {}),
+    ...(typeof task.description === "string" ? { description: task.description } : {}),
+    ...(task.metadata === undefined ? {} : { metadata: task.metadata }),
+  };
 }
 
 async function writeState(
@@ -266,6 +277,36 @@ async function writeState(
 
 function sameRevision(left: RevisionBinding, right: RevisionBinding): boolean {
   return left.code === right.code && left.environment === right.environment;
+}
+
+function approvedScopeKey(context: OrquestaToolContext, taskId: number): string {
+  return JSON.stringify([context.sessionKey, context.workspaceId, taskId]);
+}
+
+function scopeFingerprint(task: NativeTodoTask, state: OrquestaTaskState): string {
+  return JSON.stringify({
+    subject: task.subject ?? "",
+    description: task.description ?? "",
+    taskId: state.taskId,
+    workspaceId: state.workspaceId,
+    kind: state.kind,
+    intent: state.intent,
+    criteria: state.criteria,
+    authorization: state.authorization,
+  });
+}
+
+function assertApprovedScope(
+  context: OrquestaToolContext,
+  task: NativeTodoTask,
+  state: OrquestaTaskState,
+  approvedScopes: Map<string, string>,
+): void {
+  if (state.intent !== "authorized-execution") return;
+  const approved = approvedScopes.get(approvedScopeKey(context, task.id));
+  if (!approved || approved !== scopeFingerprint(task, state)) {
+    throw new Error("authorized task scope does not match host-confirmed scope");
+  }
 }
 
 export interface OrquestaSkillDiscoveryOptions {
@@ -336,6 +377,7 @@ export function createOrquestaAdapter(discovery?: OrquestaSkillDiscoveryOptions)
   const observations = new ObservationRegistry();
   const writes = new TaskWriteQueue();
   const discoveryLedgers = new Map<string, DiscoveryLedger>();
+  const approvedScopes = new Map<string, string>();
   const readPaths = new Map<string, Set<string>>();
 
   const rememberReadPath = (sessionKey: string, workspaceId: string, path: string): void => {
@@ -410,7 +452,10 @@ export function createOrquestaAdapter(discovery?: OrquestaSkillDiscoveryOptions)
           }
           const task = await getTask(context, action.taskId);
           state = readState(task);
-          if (state) assertTaskStateScope(task, state, context.workspaceId);
+          if (state) {
+            assertTaskStateScope(task, state, context.workspaceId);
+            assertApprovedScope(context, task, state, approvedScopes);
+          }
         }
 
         const ledgerKey = JSON.stringify([context.sessionKey, context.workspaceId, action.taskId ?? null]);
@@ -480,7 +525,10 @@ export function createOrquestaAdapter(discovery?: OrquestaSkillDiscoveryOptions)
       if (action.action === "read") {
         const task = await getTask(context, taskId);
         const state = readState(task);
-        if (state) assertTaskStateScope(task, state, context.workspaceId);
+        if (state) {
+          assertTaskStateScope(task, state, context.workspaceId);
+          assertApprovedScope(context, task, state, approvedScopes);
+        }
         return {
           ...(state ? { state, nativeOutcome: reconcileNativeStatus(state, task.status, context.currentRevision) } : {}),
           nativeStatus: task.status,
@@ -491,10 +539,18 @@ export function createOrquestaAdapter(discovery?: OrquestaSkillDiscoveryOptions)
         const task = await getTask(context, taskId);
         if (task.status === "deleted") throw new Error("deleted native todo tasks cannot be changed");
         const previous = readState(task);
-        if (previous) assertTaskStateScope(task, previous, context.workspaceId);
+        if (previous) {
+          assertTaskStateScope(task, previous, context.workspaceId);
+          assertApprovedScope(context, task, previous, approvedScopes);
+        }
 
         if (action.action === "initialize") {
           if (previous) throw new Error("Orquesta state already exists");
+          if (action.intent === "authorized-execution" &&
+              (!context.authorization || (context.validateAuthorization !== undefined &&
+               !(await context.validateAuthorization(task, action))))) {
+            throw new Error("authorized execution requires host confirmation of this exact task scope");
+          }
           const initial = createTaskState({
             taskId,
             workspaceId: context.workspaceId,
@@ -505,7 +561,12 @@ export function createOrquestaAdapter(discovery?: OrquestaSkillDiscoveryOptions)
             revisionBinding: context.currentRevision,
             criteria: action.criteria,
           });
-          return { state: await writeState(context, task, undefined, initial), nativeStatus: task.status };
+          const written = await writeState(context, task, undefined, initial);
+          if (action.intent === "authorized-execution") {
+            approvedScopes.set(approvedScopeKey(context, task.id), scopeFingerprint(task, written));
+            if (approvedScopes.size > 256) approvedScopes.delete(approvedScopes.keys().next().value!);
+          }
+          return { state: written, nativeStatus: task.status };
         }
 
         if (!previous) throw new Error("Orquesta state is not initialized");
@@ -594,7 +655,7 @@ export function registerPiUserMessageObserver(
   pi: PiInputApi,
   adapter: OrquestaAdapter,
   contextResolvers: PiObserverContextResolvers,
-  onObservedUserMessage: (sourceRef: string, context: unknown) => void,
+  onObservedUserMessage: (sourceRef: string, context: unknown, event: PiInputEvent) => void,
 ): () => void {
   return pi.on("input", (event, context) => {
     if (event.source !== "interactive" && event.source !== "rpc") return;
@@ -605,14 +666,14 @@ export function registerPiUserMessageObserver(
       contextResolvers.revision(context),
       contextResolvers.workspaceId(context),
     );
-    onObservedUserMessage(sourceRef, context);
+    onObservedUserMessage(sourceRef, context, event);
   });
 }
 
 export function createOrquestaToolDefinition<TSchema extends object>(
   parameters: TSchema,
   adapter: OrquestaAdapter,
-  contextForTool: (context: unknown) => OrquestaToolContext,
+  contextForTool: (context: unknown, action: OrquestaToolAction) => OrquestaToolContext | Promise<OrquestaToolContext>,
 ) {
   return {
     name: "orquesta",
@@ -627,7 +688,7 @@ export function createOrquestaToolDefinition<TSchema extends object>(
       context?: unknown,
     ) {
       if (context === undefined) throw new Error("Orquesta tool context is unavailable");
-      const result = await adapter.handle(contextForTool(context), action);
+      const result = await adapter.handle(await contextForTool(context, action), action);
       return {
         content: [{ type: "text" as const, text: JSON.stringify(result) }],
         details: result,
